@@ -33,6 +33,7 @@ import type {
   Geozone,
   ClientDevice,
 } from "../../api/types";
+import { ApiError } from "../../api/types";
 import { getCookie } from "../../utils/cookies";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCan } from "../../auth/guards";
@@ -234,17 +235,49 @@ function GeofenceZoneSelector({
   );
 }
 
+// ── Attaching vehicles to a rule ───────────────────────────────────────────
+
+/** Attach vehicles to a rule; returns those now attached, or throws. The
+ *  server answers success even when some vehicles were not registered, and a
+ *  rule left with fewer vehicles than chosen — or none, which means every
+ *  vehicle — must not look saved. */
+async function attachOrThrow(eventUid: string, imeis: string[]): Promise<string[]> {
+  const res = await attachDevicesToEvent(eventUid, imeis);
+  const outcome = res.data;
+  const missed = outcome?.not_found ?? [];
+  if (missed.length > 0) {
+    const error = new Error(
+      `${missed.length} of the ${imeis.length} devices could not be tagged.`,
+    ) as Error & { done?: string[] };
+    error.done = [...(outcome?.attached ?? []), ...(outcome?.already_attached ?? [])];
+    throw error;
+  }
+  return imeis;
+}
+
+function messageOf(e: unknown, fallback: string): string {
+  return e instanceof Error && e.message ? e.message : fallback;
+}
+
 // ── Device Selector for Events ─────────────────────────────────────────────
 
 function EventDeviceSelector({
   selectedImeis,
   onSelectionChange,
+  onAttachedLoaded,
   accountRoot,
   eventUid,
+  geofence = false,
 }: {
   selectedImeis: string[];
   onSelectionChange: (imeis: string[]) => void;
+  /** Editing: the vehicles the rule is attached to now, once loaded — also
+   *  when there are none. The edit form diffs against this. */
+  onAttachedLoaded?: (imeis: string[]) => void;
   accountRoot: string;
+  /** A Geofence Entry/Exit rule: it also watches the devices attached to
+   *  each of its geofences (alert engine), so the hint says so. */
+  geofence?: boolean;
   /** When editing, pass the event UID to auto-select devices that already have this event attached. */
   eventUid?: string;
 }) {
@@ -271,6 +304,7 @@ function EventDeviceSelector({
               } catch { return false; }
             })
             .map((d) => d.device_imei);
+          onAttachedLoaded?.(attached);
           if (attached.length > 0) onSelectionChange(attached);
         }
       })
@@ -307,9 +341,25 @@ function EventDeviceSelector({
       <label className="block text-[12px] font-black text-[#111B21] mb-1.5">
         Tag Devices (Units)
       </label>
-      <p className="text-[11px] text-[#667781] mb-2">
-        Select which devices this event rule should monitor. Leave empty to apply to all devices.
-      </p>
+      {geofence ? (
+        <p className="text-[11px] text-[#667781] mb-2">
+          Devices attached to a geofence (Geofences &amp; Zones) are always watched at that geofence.
+          Tick devices here to watch them at every geofence in this rule as well. Leave empty and a
+          geofence with no attached devices watches all your devices.
+        </p>
+      ) : (
+        <p className="text-[11px] text-[#667781] mb-2">
+          Select which devices this event rule should monitor. Leave empty to apply to all devices,
+          including devices added later.
+        </p>
+      )}
+      {!loading && devices.length > 0 && selectedImeis.length === 0 && (
+        <p className="text-[11px] font-bold text-[#0B5E3A] mb-2">
+          {geofence
+            ? "No devices ticked: each geofence watches its attached devices, or all your devices if it has none."
+            : `No devices ticked: this rule will watch all ${devices.length} devices on your account.`}
+        </p>
+      )}
 
       {loading ? (
         <div className="flex items-center gap-2 py-3">
@@ -460,9 +510,22 @@ function CreateEventDrawer({
       // Backend returns the new event_uid in res.data.
       if (!isClientWide(condition) && selectedDevices.length > 0 && res.data) {
         try {
-          await attachDevicesToEvent(res.data, selectedDevices);
-        } catch {
-          console.warn("Event created but device attach failed");
+          await attachOrThrow(res.data, selectedDevices);
+        } catch (attachError) {
+          // A rule with no devices watches every device, so it must not be
+          // left behind looking like the one the user asked for.
+          const why = messageOf(attachError, "The devices could not be tagged.");
+          try {
+            await deleteEvent(res.data);
+            setError(`${why} The rule was not saved, so nothing changed. Please try again.`);
+          } catch {
+            setError(
+              `${why} The rule was saved without them, so it now watches every device on your ` +
+              "account. Open it with ✎ to tick the devices again, or delete it.",
+            );
+            onCreated();
+          }
+          return;
         }
       }
 
@@ -617,6 +680,7 @@ function CreateEventDrawer({
             selectedImeis={selectedDevices}
             onSelectionChange={setSelectedDevices}
             accountRoot={accountRoot}
+            geofence={condition === "geofence_breach"}
           />
           )}
         </div>
@@ -682,13 +746,13 @@ function EditEventDrawer({
     (uid: string, payload: UpdateEventRequest) => updateEvent(uid, payload),
   );
 
-  // Wraps setSelectedDevices — captures the first call as the baseline for diffing
-  const handleDeviceChange = useCallback((imeis: string[]) => {
-    if (!deviceInitDone.current) {
-      initialDevicesRef.current = imeis;
-      deviceInitDone.current = true;
-    }
-    setSelectedDevices(imeis);
+  // The vehicles the rule is attached to now, reported by the selector once
+  // loaded — also when there are none. It used to be "the first selection
+  // change", which on a rule with no vehicles was the user's first tick: that
+  // vehicle was then never attached.
+  const handleAttachedLoaded = useCallback((imeis: string[]) => {
+    initialDevicesRef.current = imeis;
+    deviceInitDone.current = true;
   }, []);
 
   // Populate form when event changes
@@ -763,22 +827,45 @@ function EditEventDrawer({
       };
       await update.mutate(event.event_uid, payload);
 
-      // Diff device selections and apply changes
+      // Diff device selections and apply changes — only once the rule's
+      // current devices are known; until then nothing is changed.
       // A rule moved to a client-wide condition keeps no vehicles.
-      const baseline = initialDevicesRef.current;
-      const wanted = isClientWide(condition) ? [] : selectedDevices;
-      const toAttach = wanted.filter((d) => !baseline.includes(d));
-      const toRemove = baseline.filter((d) => !wanted.includes(d));
+      if (deviceInitDone.current) {
+        const baseline = initialDevicesRef.current;
+        const wanted = isClientWide(condition) ? [] : selectedDevices;
+        const toAttach = wanted.filter((d) => !baseline.includes(d));
+        const toRemove = baseline.filter((d) => !wanted.includes(d));
+        const now = new Set(baseline);
+        const problems: string[] = [];
 
-      try {
         if (toAttach.length > 0) {
-          await attachDevicesToEvent(event.event_uid, toAttach);
+          try {
+            (await attachOrThrow(event.event_uid, toAttach)).forEach((d) => now.add(d));
+          } catch (e) {
+            ((e as { done?: string[] }).done ?? []).forEach((d) => now.add(d));
+            problems.push(messageOf(e, "Some devices could not be tagged."));
+          }
         }
-        await Promise.all(
+        const removed = await Promise.allSettled(
           toRemove.map((imei) => removeDeviceFromEvent(imei, event.event_uid)),
         );
-      } catch {
-        console.warn("Event updated but device changes partially failed");
+        removed.forEach((r, i) => { if (r.status === "fulfilled") now.delete(toRemove[i]); });
+        const notRemoved = removed.filter((r) => r.status === "rejected").length;
+        if (notRemoved > 0) problems.push(`${notRemoved} device(s) could not be untagged.`);
+
+        // What is really attached now, so trying again sends only what is left.
+        initialDevicesRef.current = [...now];
+        if (problems.length > 0) {
+          onUpdated();
+          setError(
+            `The rule was saved, but its devices were not all updated: ${problems.join(" ")} ` +
+            (now.size === 0
+              ? "It has no devices now, so it watches every device on your account. "
+              : "") +
+            "Check the ticked devices and save again.",
+          );
+          return;
+        }
       }
 
       onUpdated();
@@ -919,9 +1006,11 @@ function EditEventDrawer({
           ) : (
           <EventDeviceSelector
             selectedImeis={selectedDevices}
-            onSelectionChange={handleDeviceChange}
+            onSelectionChange={setSelectedDevices}
+            onAttachedLoaded={handleAttachedLoaded}
             accountRoot={accountRoot}
             eventUid={event.event_uid}
+            geofence={condition === "geofence_breach"}
           />
           )}
         </div>
@@ -964,15 +1053,25 @@ function DeleteConfirmModal({
     "events.delete",
     (uid: string) => deleteEvent(uid),
   );
+  // Why the delete failed, for which rule. It used to be caught and dropped
+  // ("handled by guard"), so the dialog just stayed open with no message.
+  const [failed, setFailed] = useState<{ uid: string; message: string } | null>(null);
+  const deleteError = failed && event && failed.uid === event.event_uid ? failed.message : null;
 
   const handleDelete = async () => {
     if (!event) return;
+    setFailed(null);
     try {
       await del.mutate(event.event_uid);
       onDeleted();
       onClose();
-    } catch {
-      // error handled by guard
+    } catch (e) {
+      setFailed({
+        uid: event.event_uid,
+        message: e instanceof ApiError && e.apiMessage
+          ? `The rule was not deleted: ${e.apiMessage}`
+          : messageOf(e, "The rule was not deleted. Please try again."),
+      });
     }
   };
 
@@ -993,6 +1092,11 @@ function DeleteConfirmModal({
           <p className="text-[12px] text-[#667781]">
             This action cannot be undone. All associated alert configurations will be removed.
           </p>
+          {deleteError && (
+            <p className="mt-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#B91C1C]">
+              {deleteError}
+            </p>
+          )}
         </div>
         <div className="flex items-center justify-end gap-3 px-5 py-3 border-t border-[#E9EDEF]">
           <button
@@ -1112,11 +1216,20 @@ function EventCard({
             All drivers
           </span>
         )}
-        {!isClientWide(condKey) && Number(event.device_count || 0) > 0 && (
+        {!isClientWide(condKey) && (
           <span className="flex items-center gap-1">
             <span className="font-black">Devices:</span>
             <span className="bg-[#34B7F1]/10 text-[#34B7F1] px-1.5 py-0.5 rounded text-[10px] font-black">
-              {event.device_count}
+              {/* No devices tagged = every device on the account; for a
+                  geofence rule, each geofence's attached devices (or every
+                  device when it has none) — alert engine. */}
+              {Number(event.device_count || 0) > 0
+                ? condKey === "geofence_breach"
+                  ? `${event.device_count} + attached`
+                  : event.device_count
+                : condKey === "geofence_breach"
+                  ? "Attached, or all"
+                  : "All devices"}
             </span>
           </span>
         )}

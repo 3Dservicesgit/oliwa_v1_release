@@ -13,6 +13,7 @@ import { attachDevicesToGeozone } from "../../../api/services/geozones.service";
 import { useAuth } from "../../../auth/AuthContext";
 import { useGuardedMutation } from "../../../auth/guards";
 import type { ClientDevice, ParsedGeozone } from "../../../api/types";
+import { ApiError } from "../../../api/types";
 
 interface AttachDevicesModalProps {
   open: boolean;
@@ -85,14 +86,24 @@ export function AttachDevicesModal({
     useCallback(async () => {
       if (!geozone || selected.size === 0) return;
       setError(null);
-      const res = await attachDevicesToGeozone(geozone.geozone_uid, {
-        devices: Array.from(selected),
-      });
-      if (res.status === "success") {
-        onAttached?.();
-        onClose();
-      } else {
-        setError(res.message || "Failed to attach devices.");
+      try {
+        const res = await attachDevicesToGeozone(geozone.geozone_uid, {
+          devices: Array.from(selected),
+        });
+        if (res.status === "success") {
+          onAttached?.();
+          onClose();
+        } else {
+          setError(res.message || "Failed to attach devices.");
+        }
+      } catch (e) {
+        // The request failed (refused, geofence gone, network): it used to be
+        // thrown past this dialog, which stayed open with no message.
+        setError(
+          e instanceof ApiError && e.apiMessage
+            ? `Failed to attach devices: ${e.apiMessage}`
+            : "Failed to attach devices. Nothing was changed — please try again.",
+        );
       }
     }, [geozone, selected, onAttached, onClose]),
   );
@@ -112,6 +123,9 @@ export function AttachDevicesModal({
             <div className="font-black text-[15px] text-[#111B21]">Attach Devices</div>
             <div className="text-[11px] text-[#667781] mt-0.5">
               to <span className="font-extrabold text-[var(--brand)]">{geozone.geozone_name}</span>
+            </div>
+            <div className="text-[11px] text-[#667781] mt-1 max-w-[400px]">
+              Attached devices are watched at this geofence by its Geofence Entry/Exit alert rules.
             </div>
           </div>
           <button

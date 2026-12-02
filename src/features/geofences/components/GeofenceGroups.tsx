@@ -21,6 +21,7 @@ import {
   removeGeozonesFromGroup,
 } from "../../../api/services/geozones.service";
 import type { GeozoneGroup, ParsedGeozone } from "../../../api/types";
+import { ApiError } from "../../../api/types";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -64,6 +65,10 @@ export function GeofenceGroups({ geozones, onGeozonesChanged }: Props) {
   const [deleteTarget, setDeleteTarget] = useState<GeozoneGroup | null>(null);
 
   const fetchedRef = useRef(false);
+  // The list couldn't load (the server answers "none" with an empty list, so
+  // this is a real failure). It used to be swallowed: "No Groups Yet" on a
+  // first load, a silently stale list on Refresh.
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // ── Fetch groups ───────────────────────────────────────────────────────
   const fetchGroups = useCallback(async () => {
@@ -72,8 +77,13 @@ export function GeofenceGroups({ geozones, onGeozonesChanged }: Props) {
     try {
       const res = await getGeozoneGroups(ownerUid);
       setGroups(Array.isArray(res?.data) ? res.data : []);
-    } catch {
-      // Keep existing
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError && err.apiMessage
+          ? `Couldn't load your groups: ${err.apiMessage}`
+          : "Couldn't load your groups. Check your connection and try again.",
+      );
     } finally {
       setLoading(false);
     }
@@ -233,11 +243,29 @@ export function GeofenceGroups({ geozones, onGeozonesChanged }: Props) {
         </div>
       )}
 
+      {loadError && !loading && (
+        <div className="mb-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[12px] text-[#B91C1C] flex items-center justify-between gap-3">
+          <span>
+            {loadError}
+            {groups.length > 0 ? " The list below may be out of date." : ""}
+          </span>
+          <button
+            type="button"
+            onClick={fetchGroups}
+            className="shrink-0 h-8 px-3 rounded-lg border border-[#FECACA] bg-white text-[11px] font-black text-[#B91C1C] cursor-pointer hover:bg-[#FEF2F2]"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
       {/* Groups list */}
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <div className="w-5 h-5 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
         </div>
+      ) : groups.length === 0 && loadError ? (
+        null
       ) : groups.length === 0 ? (
         <div className="bg-white border border-[#E9EDEF] rounded-xl p-8 text-center">
           <div className="text-[28px] mb-2">📁</div>

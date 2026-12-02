@@ -18,6 +18,7 @@ import { parseGeozonePoints } from "../../../api/types/geozones.types";
 import { useAuth } from "../../../auth/AuthContext";
 import { useGuardedMutation, GuardedButton } from "../../../auth/guards";
 import type { ClientDevice, DeviceGeozone, Geozone } from "../../../api/types";
+import { ApiError } from "../../../api/types";
 
 interface DeviceWithZones {
   imei: string;
@@ -27,6 +28,24 @@ interface DeviceWithZones {
   carType: string;
   zones: DeviceGeozone[];
   loading: boolean;
+  /** Its zones couldn't be loaded: not the same as having none. */
+  failed?: boolean;
+}
+
+/** The server's "there are none" answers (400): an account with no devices,
+ *  a device with no geofences (or never attached to one), no geofences. */
+const NONE_FOUND = /^(no devices found|no geozones attached|device not found|no geozones found)\.?$/i;
+
+function isNoneFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 400 && NONE_FOUND.test((err.apiMessage ?? "").trim());
+}
+
+/** Every failure on this tab used to be swallowed (or thrown past it): a
+ *  failed load looked like "none", a failed attach/detach did nothing. */
+function errorText(err: unknown, what: string): string {
+  return err instanceof ApiError && err.apiMessage
+    ? `${what}: ${err.apiMessage}`
+    : `${what}. Check your connection and try again.`;
 }
 
 export function DeviceZones() {
@@ -35,6 +54,11 @@ export function DeviceZones() {
   // ── All devices + their zones ──────────────────────────────────────────
   const [devices, setDevices] = useState<ClientDevice[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
+  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const [devicesReload, setDevicesReload] = useState(0);
+  // A failed load of the side panel, the picker, or a failed attach/detach.
+  const [bladeError, setBladeError] = useState<string | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const [allDeviceZones, setAllDeviceZones] = useState<DeviceWithZones[]>([]);
   const [search, setSearch] = useState("");
 
@@ -55,14 +79,19 @@ export function DeviceZones() {
   useEffect(() => {
     if (!authState.accountRoot) return;
     setLoadingDevices(true);
+    setDevicesError(null);
     getClientDevices(authState.accountRoot)
       .then((res) => {
         if (res.status === "success" && Array.isArray(res.data)) {
           setDevices(res.data);
         }
       })
+      .catch((err) => {
+        if (isNoneFound(err)) setDevices([]);
+        else setDevicesError(errorText(err, "Couldn't load your devices"));
+      })
       .finally(() => setLoadingDevices(false));
-  }, [authState.accountRoot]);
+  }, [authState.accountRoot, devicesReload]);
 
   // ── Fetch all device zones once devices are loaded ─────────────────────
   useEffect(() => {
@@ -93,7 +122,11 @@ export function DeviceZones() {
               if (res.status === "success" && Array.isArray(res.data)) {
                 item.zones = res.data;
               }
-            } catch { /* skip */ }
+            } catch (err) {
+              // "None attached" is 0 zones; anything else is a failure, shown
+              // on the row instead of a "0 zones" that isn't true.
+              if (!isNoneFound(err)) item.failed = true;
+            }
             item.loading = false;
           }),
         );
@@ -110,6 +143,7 @@ export function DeviceZones() {
     setShowAddPicker(false);
     setPickerSearch("");
     setBladeLoading(true);
+    setBladeError(null);
     getDeviceGeozones(imei)
       .then((res) => {
         if (res.status === "success" && Array.isArray(res.data)) {
@@ -118,7 +152,10 @@ export function DeviceZones() {
           setBladeZones([]);
         }
       })
-      .catch(() => setBladeZones([]))
+      .catch((err) => {
+        setBladeZones([]);
+        if (!isNoneFound(err)) setBladeError(errorText(err, "Couldn't load this device's geofences"));
+      })
       .finally(() => setBladeLoading(false));
   }, []);
 
@@ -135,6 +172,7 @@ export function DeviceZones() {
       async (zoneUid: string) => {
         if (!selectedImei) return;
         setDetachingId(zoneUid);
+        setBladeError(null);
         try {
           const res = await detachDeviceFromGeozone(zoneUid, selectedImei);
           if (res.status === "success") {
@@ -147,7 +185,11 @@ export function DeviceZones() {
                   : d,
               ),
             );
+          } else {
+            setBladeError(res.message || "Couldn't detach the geofence. It is still attached.");
           }
+        } catch (err) {
+          setBladeError(errorText(err, "Couldn't detach the geofence. It is still attached"));
         } finally {
           setDetachingId(null);
         }
@@ -162,11 +204,16 @@ export function DeviceZones() {
     setShowAddPicker(true);
     setPickerSearch("");
     setLoadingGeozones(true);
+    setPickerError(null);
     getGeozones(authState.accountRoot, "client")
       .then((res) => {
         if (res.status === "success" && Array.isArray(res.data)) {
           setAllGeozones(res.data);
         }
+      })
+      .catch((err) => {
+        setAllGeozones([]);
+        if (!isNoneFound(err)) setPickerError(errorText(err, "Couldn't load your geofences"));
       })
       .finally(() => setLoadingGeozones(false));
   }, [authState.accountRoot]);
@@ -178,23 +225,32 @@ export function DeviceZones() {
       async (geozoneUid: string) => {
         if (!selectedImei) return;
         setAttachingZone(geozoneUid);
+        setBladeError(null);
         try {
           const res = await attachDevicesToGeozone(geozoneUid, { devices: [selectedImei] });
-          if (res.status === "success") {
-            // Refresh blade zones
-            const refreshed = await getDeviceGeozones(selectedImei);
-            if (refreshed.status === "success" && Array.isArray(refreshed.data)) {
-              setBladeZones(refreshed.data);
-              // Update overview
-              setAllDeviceZones((prev) =>
-                prev.map((d) =>
-                  d.imei === selectedImei ? { ...d, zones: refreshed.data } : d,
-                ),
-              );
-            }
+          if (res.status !== "success") {
+            setBladeError(res.message || "Couldn't attach the geofence.");
+            return;
           }
+        } catch (err) {
+          setBladeError(errorText(err, "Couldn't attach the geofence"));
+          return;
         } finally {
           setAttachingZone(null);
+        }
+        // Attached: show it. A failure to re-read is said, not hidden.
+        try {
+          const refreshed = await getDeviceGeozones(selectedImei);
+          if (refreshed.status === "success" && Array.isArray(refreshed.data)) {
+            setBladeZones(refreshed.data);
+            setAllDeviceZones((prev) =>
+              prev.map((d) =>
+                d.imei === selectedImei ? { ...d, zones: refreshed.data, failed: false } : d,
+              ),
+            );
+          }
+        } catch {
+          setBladeError("The geofence was attached, but the list couldn't be refreshed. Close the panel and open it again.");
         }
       },
       [selectedImei],
@@ -257,6 +313,17 @@ export function DeviceZones() {
           <div className="flex items-center justify-center py-8">
             <div className="w-4 h-4 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
           </div>
+        ) : devicesError ? (
+          <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-3 text-[12px] text-[#B91C1C] flex items-center justify-between gap-2">
+            <span>{devicesError}</span>
+            <button
+              type="button"
+              onClick={() => setDevicesReload((n) => n + 1)}
+              className="shrink-0 h-7 px-2.5 rounded-md border border-[#FECACA] bg-white text-[11px] font-black text-[#B91C1C] cursor-pointer hover:bg-[#FEF2F2]"
+            >
+              Try again
+            </button>
+          </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex flex-col gap-1.5">
             {filteredOverview.map((d) => (
@@ -283,6 +350,13 @@ export function DeviceZones() {
                   </div>
                   {d.loading ? (
                     <div className="w-3 h-3 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin shrink-0" />
+                  ) : d.failed ? (
+                    <span
+                      className="shrink-0 text-[10px] font-extrabold rounded-full px-2 py-0.5 bg-[#FEF2F2] text-[#B91C1C]"
+                      title="This device's geofences couldn't be loaded. Click it to try again."
+                    >
+                      Couldn't load
+                    </span>
                   ) : (
                     <span className={[
                       "shrink-0 text-[10px] font-extrabold rounded-full px-2 py-0.5",
@@ -383,9 +457,33 @@ export function DeviceZones() {
                 </GuardedButton>
               </div>
 
+              {bladeError && (
+                <div className="mb-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#B91C1C] flex items-start justify-between gap-2">
+                  <span>{bladeError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBladeError(null)}
+                    aria-label="Dismiss"
+                    className="shrink-0 border-0 bg-transparent text-[#B91C1C] font-black cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
               {bladeLoading ? (
                 <div className="flex items-center justify-center py-8">
                   <div className="w-5 h-5 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : bladeZones.length === 0 && bladeError ? (
+                <div className="text-center py-4">
+                  <button
+                    type="button"
+                    onClick={() => selectedImei && openBlade(selectedImei)}
+                    className="h-8 px-3 rounded-lg border border-[#E9EDEF] bg-white text-[11px] font-black text-[#667781] cursor-pointer hover:bg-[#F0F2F5]"
+                  >
+                    Try again
+                  </button>
                 </div>
               ) : bladeZones.length === 0 ? (
                 <div className="text-center py-6">
@@ -394,7 +492,7 @@ export function DeviceZones() {
                     No geofences attached to this device yet.
                   </div>
                   <div className="text-[11px] text-[#8696A0] mt-1">
-                    Tap "Add to Geofence" to link this device to a zone.
+                    Click "Add to Geofence" to link this device to a zone.
                   </div>
                 </div>
               ) : (
@@ -452,6 +550,17 @@ export function DeviceZones() {
                   {loadingGeozones ? (
                     <div className="flex items-center justify-center py-6">
                       <div className="w-4 h-4 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
+                    </div>
+                  ) : pickerError ? (
+                    <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#B91C1C] flex items-center justify-between gap-2">
+                      <span>{pickerError}</span>
+                      <button
+                        type="button"
+                        onClick={openAddPicker}
+                        className="shrink-0 h-7 px-2.5 rounded-md border border-[#FECACA] bg-white text-[10px] font-black text-[#B91C1C] cursor-pointer hover:bg-[#FEF2F2]"
+                      >
+                        Try again
+                      </button>
                     </div>
                   ) : availableGeozones.length === 0 ? (
                     <div className="text-center text-[12px] text-[#667781] py-4">

@@ -37,8 +37,11 @@ import {
   pauseSubscription,
   restoreSubscription,
   getPaymentStatus,
+  requestInvoice,
 } from "../../api/services/clients.service";
+import type { InvoiceRequest } from "../../api/services/clients.service";
 import { getClientTransactions } from "../../api/services/billing.service";
+import { ApiError } from "../../api/types";
 import type {
   TokenPackage,
   TokenProduct,
@@ -46,6 +49,48 @@ import type {
   ClientDevice,
   ClientTransaction,
 } from "../../api/types";
+
+// ── Loading errors ─────────────────────────────────────────────────────────
+
+/** The server's own "there are none" answers. These lists are empty, not
+ *  broken: /devices/configured/all answers 400 "No Devices Found",
+ *  /payments/transactions/…/list 400 "No Transactions", /tokens 404
+ *  "No tokens found". */
+const NONE_FOUND = /^(no devices found|no transactions|no tokens found)\.?$/i;
+
+function isNoneFound(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 400 || err.status === 404)
+    && NONE_FOUND.test((err.apiMessage ?? "").trim());
+}
+
+/** What to say when a list could not be loaded. Every one of these used to
+ *  be swallowed, so a failed load looked exactly like an empty account. */
+function loadErrorText(err: unknown, what: string): string {
+  return err instanceof ApiError && err.apiMessage
+    ? `Couldn't load ${what}: ${err.apiMessage}`
+    : `Couldn't load ${what}. Check your connection and try again.`;
+}
+
+/** The server's reason for a refused action, or a plain fallback. */
+function actionErrorText(err: unknown, fallback: string): string {
+  return err instanceof ApiError && err.apiMessage ? err.apiMessage : fallback;
+}
+
+/** A load failure in place of a list: says so, with a way to try again. */
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3 text-[12px] text-[#B91C1C] flex items-center justify-between gap-3">
+      <span>{message}</span>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="shrink-0 h-8 px-3 rounded-lg border border-[#FECACA] bg-white text-[11px] font-black text-[#B91C1C] cursor-pointer hover:bg-[#FEF2F2]"
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
 
 // ── Tabs ───────────────────────────────────────────────────────────────────
 
@@ -537,6 +582,12 @@ function BuyDrawer({
   const [status, setStatus] = useState<string | null>(null);
   const [resultMsg, setResultMsg] = useState("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Invoice path (not UGX/KES): the request the server recorded, or why not.
+  const [invoiceRequest, setInvoiceRequest] = useState<InvoiceRequest | null>(null);
+  const [invoiceError, setInvoiceError] = useState("");
+  // Why the server refused the payment request ("Mobile money payments are
+  // not set up on this server yet", "… No money was taken"), when it said.
+  const [failReason, setFailReason] = useState("");
 
   const [countryCode, setCountryCode] = useState(() => getDefaultCountryCode(getPkgCurrency(pkg)));
 
@@ -553,11 +604,40 @@ function BuyDrawer({
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, []);
 
+  // ── Invoice request handler ──────────────────────────────────────────
+  // Records a real request on the server. It used to only set local state and
+  // say an invoice "has been sent to your registered email" — nothing was
+  // generated or sent. Nothing is sent now either: 3D Services staff issue
+  // the invoice, so the message says the request was received.
+  const handleRequestInvoice = async () => {
+    if (!canPay || submitting || invoiceRequest) return;
+    setSubmitting(true);
+    setInvoiceError("");
+    try {
+      const res = await requestInvoice(pkg.token_id, qty);
+      const recorded = res.data;
+      setInvoiceRequest(recorded);
+      onSuccess(
+        `Invoice request ${recorded.reference} received. 3D Services will prepare your invoice` +
+        (recorded.contact_email ? ` and send it to ${recorded.contact_email}.` : " and send it to you."),
+      );
+    } catch (err) {
+      setInvoiceError(
+        err instanceof ApiError && err.apiMessage
+          ? err.apiMessage
+          : "The invoice request could not be sent. Nothing was recorded — please try again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // ── Mobile Money payment handler ─────────────────────────────────────
   const handleMoMoPay = async () => {
     if (!phone || phone.length < 9) return;
     setSubmitting(true);
     setStatus(null);
+    setFailReason("");
     // Prepend country code — strip leading 0 from local number
     const localNum = phone.startsWith("0") ? phone.slice(1) : phone;
     const fullPhone = `${countryCode}${localNum}`;
@@ -607,7 +687,8 @@ function BuyDrawer({
         setStatus("success");
         onSuccess(msg);
       }
-    } catch {
+    } catch (err) {
+      setFailReason(actionErrorText(err, ""));
       setStatus("failed");
     } finally {
       setSubmitting(false);
@@ -729,7 +810,9 @@ function BuyDrawer({
               <div className="border border-[#3B82F6]/30 bg-[#3B82F6]/5 rounded-xl p-4 mb-4">
                 <div className="text-[12px] font-black text-[#3B82F6] mb-2">Invoice Payment ({currency})</div>
                 <div className="text-[11px] text-[#667781] leading-relaxed">
-                  Mobile Money is only available for UGX and KES. An invoice will be generated and sent to your registered email for bank transfer or card payment.
+                  Mobile Money is only available for UGX and KES. Request an invoice and 3D Services
+                  will prepare it and send it to you for bank transfer or card payment. Your tokens
+                  are added once the invoice is paid.
                 </div>
                 <div className="mt-3 border-t border-[#3B82F6]/15 pt-3">
                   <div className="grid grid-cols-2 gap-1 text-[11px]">
@@ -741,6 +824,19 @@ function BuyDrawer({
                     <span className="font-black text-[#3B82F6]">{currency} {total.toLocaleString()}</span>
                   </div>
                 </div>
+                {invoiceRequest && (
+                  <div className="mt-3 rounded-lg bg-white border border-[#3B82F6]/30 px-3 py-2 text-[11px] text-[#111B21] leading-relaxed">
+                    <div className="font-black text-[#3B82F6]">Request received — {invoiceRequest.reference}</div>
+                    3D Services will prepare your invoice for {invoiceRequest.currency}{" "}
+                    {Number(invoiceRequest.total).toLocaleString()} and send it to{" "}
+                    {invoiceRequest.contact_email || "you"}. Quote this reference if you contact support.
+                  </div>
+                )}
+                {invoiceError && (
+                  <div className="mt-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[11px] text-[#B91C1C]">
+                    {invoiceError}
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -749,7 +845,9 @@ function BuyDrawer({
           {status === "failed" && (
             <div className="bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-xl p-4 mb-4 text-center">
               <div className="text-[13px] font-black text-[#EF4444] mb-1">Payment Failed</div>
-              <div className="text-[11px] text-[#667781]">The transaction was not completed. Please try again.</div>
+              <div className="text-[11px] text-[#667781]">
+                {failReason || "The transaction was not completed. Please try again."}
+              </div>
             </div>
           )}
           {status === "timeout" && (
@@ -772,15 +870,15 @@ function BuyDrawer({
             </button>
           ) : (
             <button
-              onClick={() => {
-                if (!canPay) return;
-                setStatus("invoice_sent");
-                onSuccess(`Invoice for ${currency} ${total.toLocaleString()} has been sent to your registered email.`);
-              }}
-              disabled={!canPay}
+              onClick={handleRequestInvoice}
+              disabled={!canPay || submitting || invoiceRequest !== null}
               className="w-full h-10 rounded-lg bg-[#3B82F6] text-white text-[13px] font-black cursor-pointer border-none hover:bg-[#2563EB] disabled:opacity-50 disabled:cursor-not-allowed transition-all"
             >
-              {status === "invoice_sent" ? "Invoice Sent!" : `Request Invoice — ${currency} ${total.toLocaleString()}`}
+              {submitting
+                ? "Sending request..."
+                : invoiceRequest
+                  ? `Request received — ${invoiceRequest.reference}`
+                  : `Request Invoice — ${currency} ${total.toLocaleString()}`}
             </button>
           )}
         </div>
@@ -838,6 +936,8 @@ function BudgetTab({
   const [polling, setPolling] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [resultMsg, setResultMsg] = useState("");
+  // The server's reason when it refused the payment request (see BuyDrawer).
+  const [failReason, setFailReason] = useState("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── Fetch products from dedicated endpoint ──────────────────────────────
@@ -942,6 +1042,7 @@ function BudgetTab({
     if (!selectedPkg || tokenCount <= 0 || !phone || phone.length < 9) return;
     setSubmitting(true);
     setStatus(null);
+    setFailReason("");
     // Prepend country code — strip leading 0 from local number
     const localNum = phone.startsWith("0") ? phone.slice(1) : phone;
     const fullPhone = `${countryCode}${localNum}`;
@@ -988,7 +1089,8 @@ function BudgetTab({
         setStatus("success");
         onSuccess(msg);
       }
-    } catch {
+    } catch (err) {
+      setFailReason(actionErrorText(err, ""));
       setStatus("failed");
     } finally {
       setSubmitting(false);
@@ -1280,7 +1382,7 @@ function BudgetTab({
               {/* Status messages */}
               {status === "failed" && (
                 <div className="mt-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg px-3 py-2 text-[11px] text-[#EF4444] font-black">
-                  Payment failed. Please try again.
+                  {failReason ? `Payment failed: ${failReason}` : "Payment failed. Please try again."}
                 </div>
               )}
               {status === "timeout" && (
@@ -1360,6 +1462,11 @@ export function SimPage() {
   const [pkgLoading, setPkgLoading] = useState(true);
   const [devicesLoading, setDevicesLoading] = useState(true);
   const [txnLoading, setTxnLoading] = useState(true);
+  // Why a list didn't load (null = loaded, or nothing to load). Kept apart
+  // from an empty list, as balanceError is.
+  const [pkgError, setPkgError] = useState<string | null>(null);
+  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const [txnError, setTxnError] = useState<string | null>(null);
 
   // UI state
   const [buyTarget, setBuyTarget] = useState<TokenPackage | null>(null);
@@ -1391,34 +1498,52 @@ export function SimPage() {
   const buyProductsFetched = useRef(false);
   const [buyProductTokens, setBuyProductTokens] = useState<TokenPackage[]>([]);
   const [buyProductTokensLoading, setBuyProductTokensLoading] = useState(false);
+  const [buyProductsError, setBuyProductsError] = useState<string | null>(null);
+  const [buyProductTokensError, setBuyProductTokensError] = useState<string | null>(null);
+  // Bumped by Try again / Refresh: the selected product's packages load again.
+  const [buyProductReload, setBuyProductReload] = useState(0);
+
+  const loadBuyProducts = useCallback(() => {
+    setBuyProductsLoading(true);
+    setBuyProductsError(null);
+    getAllProducts()
+      .then((res) => setBuyProducts(Array.isArray(res?.data) ? res.data : []))
+      .catch((err) => {
+        setBuyProducts([]);
+        setBuyProductsError(loadErrorText(err, "the product list"));
+      })
+      .finally(() => setBuyProductsLoading(false));
+  }, []);
 
   // Fetch products once for the Buy tab product dropdown
   useEffect(() => {
     if (tab !== "buy" || buyProductsFetched.current) return;
     buyProductsFetched.current = true;
-    setBuyProductsLoading(true);
-    getAllProducts()
-      .then((res) => setBuyProducts(Array.isArray(res?.data) ? res.data : []))
-      .catch(() => setBuyProducts([]))
-      .finally(() => setBuyProductsLoading(false));
-  }, [tab]);
+    loadBuyProducts();
+  }, [tab, loadBuyProducts]);
 
   // Fetch tokens when product filter changes
   useEffect(() => {
     if (!buyProductFilter) {
       setBuyProductTokens([]);
+      setBuyProductTokensError(null);
       return;
     }
     let cancelled = false;
     setBuyProductTokensLoading(true);
+    setBuyProductTokensError(null);
     getTokensByProduct(buyProductFilter)
       .then((res) => {
         if (!cancelled) setBuyProductTokens(Array.isArray(res?.data) ? res.data : []);
       })
-      .catch(() => { if (!cancelled) setBuyProductTokens([]); })
+      .catch((err) => {
+        if (cancelled) return;
+        setBuyProductTokens([]);
+        if (!isNoneFound(err)) setBuyProductTokensError(loadErrorText(err, "this product's packages"));
+      })
       .finally(() => { if (!cancelled) setBuyProductTokensLoading(false); });
     return () => { cancelled = true; };
-  }, [buyProductFilter]);
+  }, [buyProductFilter, buyProductReload]);
 
   // Renders a single token package for the icon / list / tiles / content views
   const renderPackageItem = (pkg: TokenPackage) => {
@@ -1558,8 +1683,14 @@ export function SimPage() {
     try {
       const res = await getAllTokens();
       setPackages(Array.isArray(res?.data) ? res.data : []);
-    } catch {
-      // Keep empty
+      setPkgError(null);
+    } catch (err) {
+      if (isNoneFound(err)) {
+        setPackages([]);
+        setPkgError(null);
+      } else {
+        setPkgError(loadErrorText(err, "the token packages"));
+      }
     } finally {
       setPkgLoading(false);
     }
@@ -1568,13 +1699,25 @@ export function SimPage() {
   // ── Fetch devices (uses client UID, not individual user UID) ───────────
   const fetchDevices = useCallback(async () => {
     const cuid = clientUidRef.current;
-    if (!cuid) return;
+    if (!cuid) {
+      // Returning here used to leave "Loading devices..." spinning for good.
+      setDevicesLoading(false);
+      setDevicesError("Couldn't tell which account to load devices for. Reload the page and try again.");
+      return;
+    }
     setDevicesLoading(true);
     try {
       const res = await getClientDevices(cuid);
       setDevices(res?.data ?? []);
-    } catch {
-      // Keep existing
+      setDevicesError(null);
+    } catch (err) {
+      // Keep what is listed on a failed refresh, and say it isn't current.
+      if (isNoneFound(err)) {
+        setDevices([]);
+        setDevicesError(null);
+      } else {
+        setDevicesError(loadErrorText(err, "your devices"));
+      }
     } finally {
       setDevicesLoading(false);
     }
@@ -1583,13 +1726,23 @@ export function SimPage() {
   // ── Fetch transactions ─────────────────────────────────────────────────
   const fetchTransactions = useCallback(async () => {
     const uid = walletUidRef.current;
-    if (!uid) return;
+    if (!uid) {
+      setTxnLoading(false);
+      setTxnError("Couldn't tell which account to load transactions for. Reload the page and try again.");
+      return;
+    }
     setTxnLoading(true);
     try {
       const res = await getClientTransactions(uid);
       setTransactions(Array.isArray(res?.data) ? res.data : []);
-    } catch {
-      // Keep existing
+      setTxnError(null);
+    } catch (err) {
+      if (isNoneFound(err)) {
+        setTransactions([]);
+        setTxnError(null);
+      } else {
+        setTxnError(loadErrorText(err, "your transactions"));
+      }
     } finally {
       setTxnLoading(false);
     }
@@ -1644,8 +1797,13 @@ export function SimPage() {
       setConfirmAction(null);
       fetchDevices();
       fetchBalance();
-    } catch {
-      showToast(`Failed to ${confirmAction.type} device. Please try again.`, "error");
+    } catch (err) {
+      // The server says why ("Device Token is Expired", "… already paused"),
+      // which tells the customer whether trying again can help.
+      showToast(
+        `Couldn't ${confirmAction.type} the device: ${actionErrorText(err, "please try again.")}`,
+        "error",
+      );
     } finally {
       setActionLoading(false);
     }
@@ -1859,6 +2017,11 @@ export function SimPage() {
                     ))}
                   </select>
                 )}
+                {buyProductsError && (
+                  <div className="mt-2 max-w-md">
+                    <LoadError message={buyProductsError} onRetry={loadBuyProducts} />
+                  </div>
+                )}
               </div>
 
               {/* Header row */}
@@ -2004,7 +2167,13 @@ export function SimPage() {
                     )}
                   </div>
                   <button
-                    onClick={() => { pkgFetched.current = false; fetchPackages(); }}
+                    onClick={() => {
+                      // With a product chosen, its own packages are what is shown:
+                      // reload those too (Refresh used to reload only the full list).
+                      pkgFetched.current = false;
+                      fetchPackages();
+                      if (buyProductFilter) setBuyProductReload((n) => n + 1);
+                    }}
                     className="h-8 px-3 rounded-lg bg-[#F0F2F5] border border-[#E9EDEF] text-[11px] font-black text-[#667781] cursor-pointer hover:bg-[#E9EDEF] transition-all flex items-center gap-1.5"
                   >
                     <span>&#8635;</span> Refresh
@@ -2033,6 +2202,17 @@ export function SimPage() {
                 )}
               </div>
 
+              {(buyProductFilter ? buyProductTokensError : pkgError) && !isLoadingTokens && (
+                <div className="mb-3">
+                  <LoadError
+                    message={(buyProductFilter ? buyProductTokensError : pkgError) as string}
+                    onRetry={() => {
+                      if (buyProductFilter) setBuyProductReload((n) => n + 1);
+                      else { pkgFetched.current = false; fetchPackages(); }
+                    }}
+                  />
+                </div>
+              )}
               {isLoadingTokens ? (
                 <div className="flex items-center justify-center py-12">
                   <div className="flex flex-col items-center gap-3">
@@ -2040,6 +2220,8 @@ export function SimPage() {
                     <span className="text-[12px] text-[#667781]">Loading packages...</span>
                   </div>
                 </div>
+              ) : filtered.length === 0 && (buyProductFilter ? buyProductTokensError : pkgError) ? (
+                null
               ) : filtered.length === 0 ? (
                 <div className="text-center py-12">
                   <div className="text-[28px] mb-2">{source.length ? "🔍" : "🛒"}</div>
@@ -2168,6 +2350,11 @@ export function SimPage() {
                     <span className="text-[12px] text-[#667781]">Loading devices...</span>
                   </div>
                 </div>
+              ) : devicesError && devices.length === 0 ? (
+                <LoadError
+                  message={devicesError}
+                  onRetry={() => { devicesFetched.current = false; fetchDevices(); }}
+                />
               ) : devices.length === 0 ? (
                 <div className="text-center py-12">
                   <div className="text-[28px] mb-2">📡</div>
@@ -2175,6 +2362,15 @@ export function SimPage() {
                   <p className="text-[12px] text-[#667781]">You don't have any devices configured yet.</p>
                 </div>
               ) : (
+                <>
+                {devicesError && (
+                  <div className="mb-3">
+                    <LoadError
+                      message={`${devicesError} The list below may be out of date.`}
+                      onRetry={() => { devicesFetched.current = false; fetchDevices(); }}
+                    />
+                  </div>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left">
                     <thead>
@@ -2246,6 +2442,7 @@ export function SimPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           )}
@@ -2275,6 +2472,11 @@ export function SimPage() {
                     <span className="text-[12px] text-[#667781]">Loading transactions...</span>
                   </div>
                 </div>
+              ) : txnError && transactions.length === 0 ? (
+                <LoadError
+                  message={txnError}
+                  onRetry={() => { txnFetched.current = false; fetchTransactions(); }}
+                />
               ) : transactions.length === 0 ? (
                 <div className="text-center py-12">
                   <div className="text-[28px] mb-2">📋</div>
@@ -2289,6 +2491,14 @@ export function SimPage() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
+                  {txnError && (
+                    <div className="mb-3">
+                      <LoadError
+                        message={`${txnError} The list below may be out of date.`}
+                        onRetry={() => { txnFetched.current = false; fetchTransactions(); }}
+                      />
+                    </div>
+                  )}
                   <table className="w-full text-left">
                     <thead>
                       <tr className="border-b border-[#E9EDEF]">

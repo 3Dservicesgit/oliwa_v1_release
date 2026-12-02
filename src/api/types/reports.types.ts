@@ -143,12 +143,19 @@ export interface GenerateReportResponse {
 
 // ── Previous report (from listing endpoints) ────────────────────────────────
 
+/** The settings a report was made with, kept with its history row so a
+ *  re-download repeats exactly that report. */
+export type ReportParams = Omit<GenerateReportRequest, "origin_user"> & { format: ReportFormat };
+
 export interface PreviousReport {
   file_link: string;
   file_progress: "completed" | "in_process" | string;
   file_request_uid: string;
   file_datestamp: string;
   report_type: string;           // Uppercase: "TRIPS", "OVERSPEEDING", etc.
+  /** null/absent for reports logged before their settings were kept: those
+   *  can't be reproduced, and the console says so. */
+  report_params?: ReportParams | null;
 }
 
 // ── Report status check ─────────────────────────────────────────────────────

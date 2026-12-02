@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { createVebaListing, uploadAssetPhoto } from "../../../api/services/veba.service";
 import { getClientDevices } from "../../../api/services/clients.service";
+import { ApiError } from "../../../api/types";
 import { useAuth } from "../../../auth/AuthContext";
 import { useGuardedMutation, GuardedButton } from "../../../auth/guards";
 import { AssetPhotoUpload } from "./AssetPhotoUpload";
@@ -35,10 +36,17 @@ export function CreateListingDrawer({ open, onClose, onCreated, prefillDevice }:
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [selectedImei, setSelectedImei] = useState("");
 
+  // The unit list couldn't load. It used to read "No units found", the same
+  // as an account with no units. (That one comes back as 400 "No Devices
+  // Found", and is still shown as no units.)
+  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const [devicesReload, setDevicesReload] = useState(0);
+
   // Fetch client devices when drawer opens
   useEffect(() => {
     if (!open || !authState.accountRoot) return;
     setLoadingDevices(true);
+    setDevicesError(null);
     getClientDevices(authState.accountRoot)
       .then((res) => {
         if (res.status === "success" && Array.isArray(res.data)) {
@@ -47,9 +55,18 @@ export function CreateListingDrawer({ open, onClose, onCreated, prefillDevice }:
           setDevices([]);
         }
       })
-      .catch(() => setDevices([]))
+      .catch((err) => {
+        setDevices([]);
+        const none = err instanceof ApiError && err.status === 400
+          && /^no devices found/i.test((err.apiMessage ?? "").trim());
+        if (!none) {
+          setDevicesError(err instanceof ApiError && err.apiMessage
+            ? `Couldn't load your units: ${err.apiMessage}`
+            : "Couldn't load your units. Check your connection and try again.");
+        }
+      })
       .finally(() => setLoadingDevices(false));
-  }, [open, authState.accountRoot]);
+  }, [open, authState.accountRoot, devicesReload]);
 
   // Pre-fill from device when drawer opens via MyAssetCard
   useEffect(() => {
@@ -269,6 +286,17 @@ export function CreateListingDrawer({ open, onClose, onCreated, prefillDevice }:
             {loadingDevices ? (
               <div className="flex items-center justify-center py-4">
                 <div className="w-4 h-4 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
+              </div>
+            ) : devicesError ? (
+              <div className="text-[12px] text-[#B91C1C] py-2 flex items-center justify-between gap-2">
+                <span>{devicesError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDevicesReload((n) => n + 1)}
+                  className="shrink-0 h-7 px-2.5 rounded-md border border-[#FECACA] bg-white text-[10px] font-black text-[#B91C1C] cursor-pointer hover:bg-[#FEF2F2]"
+                >
+                  Try again
+                </button>
               </div>
             ) : devices.length === 0 ? (
               <div className="text-[12px] text-[#667781] py-2">No units found</div>

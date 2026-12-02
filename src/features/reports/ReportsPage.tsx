@@ -46,6 +46,7 @@ import type {
   AvailableReportType,
 } from "../../api/types";
 import type { ClientDevice } from "../../api/types";
+import { ApiError } from "../../api/types";
 import { getSummaryColumns } from "../../utils/reportGenerator";
 import type { SummarySections } from "../../utils/reportGenerator";
 import {
@@ -221,6 +222,54 @@ function ConfirmDialog({
   );
 }
 
+// ── Re-download ────────────────────────────────────────────────────────────
+
+/** report_type as logged (upper case) → the type to generate. */
+const LOGGED_REPORT_TYPES: Record<string, ReportType> = {
+  TRIPS: "trips", OVERSPEEDING: "overspeeding", FUEL: "fuel",
+  GEOZONE: "geozone", NIGHT_DRIVING: "night_driving",
+  IDILING: "IDILING", PARKING: "PARKING",
+  FUEL_ISSUANCE: "fuel_issuance", FUEL_CONSUMPTION: "fuel_consumption",
+  FUEL_EXCEPTIONS: "fuel_exceptions",
+  DRIVER_REGISTRY: "driver_registry", DRIVER_ASSIGNMENTS: "driver_assignments",
+  DRIVER_COMPLIANCE: "driver_compliance", DRIVER_FUEL: "driver_fuel",
+  DRIVER_SCORECARD: "driver_scorecard",
+};
+
+/** Said instead of guessing, for a report logged before its settings were kept. */
+const NOT_REPRODUCIBLE =
+  "This report was made before its settings were saved, so it can't be downloaded again exactly. " +
+  "Make a new one with the form above.";
+
+/** Whether Re-download can repeat this report exactly. */
+function canRedownload(report: PreviousReport): boolean {
+  return Boolean(report.report_params) && Boolean(LOGGED_REPORT_TYPES[report.report_type.toUpperCase()]);
+}
+
+/**
+ * Make the report again exactly as it was made — the same vehicles, dates,
+ * format, speed limit, drivers and Summary columns — from the settings kept
+ * with its history row. It used to rebuild it for ALL vehicles over 90 days,
+ * dropping all of those, while saying "re-downloaded successfully". Adds no
+ * history row: the report is already listed.
+ */
+async function redownloadReport(report: PreviousReport, ownerUid: string): Promise<void> {
+  const type = LOGGED_REPORT_TYPES[report.report_type.toUpperCase()];
+  const params = report.report_params;
+  if (!type || !params) throw new Error(NOT_REPRODUCIBLE);
+  const { format, ...request } = params;
+  await generateReport(type, format, { ...request, origin_user: ownerUid }, undefined, false);
+}
+
+function redownloadError(e: unknown): string {
+  if (e instanceof Error) {
+    return e.message.startsWith("NO_DATA::")
+      ? "This report has no data any more for the vehicles and dates it was made with."
+      : e.message;
+  }
+  return "Failed to download the report again.";
+}
+
 // ── Report Details Drawer ──────────────────────────────────────────────────
 
 function ReportDetailsDrawer({
@@ -228,14 +277,12 @@ function ReportDetailsDrawer({
   onClose,
   onToast,
   onRefresh,
-  devices,
   ownerUid,
 }: {
   report: PreviousReport;
   onClose: () => void;
   onToast: (msg: string, type: "success" | "error") => void;
   onRefresh: () => void;
-  devices: ClientDevice[];
   ownerUid: string;
 }) {
   const [statusChecking, setStatusChecking] = useState(false);
@@ -276,68 +323,17 @@ function ReportDetailsDrawer({
     window.open(url, "_blank", "noopener,noreferrer");
   };
 
-  /**
-   * Parse the report's datestamp to build a 90-day window ending at the
-   * original generation date. Falls back to 90 days from today.
-   */
-  const getDrawerDateRange = (): { sd: string; ed: string } => {
-    let endDate = new Date();
-    const raw = report.file_datestamp;
-    if (raw) {
-      const dateMatch = raw.match(/^(\d{2})-(\d{2})-(\d{4})/);
-      if (dateMatch) {
-        const parsed = new Date(
-          parseInt(dateMatch[3], 10),
-          parseInt(dateMatch[2], 10) - 1,
-          parseInt(dateMatch[1], 10),
-        );
-        if (!isNaN(parsed.getTime())) endDate = parsed;
-      }
-    }
-    const startDate = new Date(endDate);
-    startDate.setDate(startDate.getDate() - 90);
-    return { sd: formatDateForApi(startDate), ed: formatDateForApi(endDate) };
-  };
+  const reproducible = canRedownload(report);
+  const madeWith = report.report_params;
 
-  /** Re-generate a client-side report from the details drawer. */
+  /** Download the report again, exactly as it was made. */
   const handleDrawerRegenerate = async () => {
-    if (devices.length === 0) {
-      onToast("No devices available. Cannot re-generate report.", "error");
-      return;
-    }
     setDrawerRegenerating(true);
     try {
-      const formatStr = report.file_link.replace("client-download-", "").toLowerCase();
-      const format: ReportFormat = formatStr === "excel" ? "excel" : "pdf";
-      const typeMap: Record<string, ReportType> = {
-        TRIPS: "trips", OVERSPEEDING: "overspeeding", FUEL: "fuel",
-        GEOZONE: "geozone", NIGHT_DRIVING: "night_driving",
-        IDILING: "IDILING", PARKING: "PARKING",
-        FUEL_ISSUANCE: "fuel_issuance", FUEL_CONSUMPTION: "fuel_consumption",
-        FUEL_EXCEPTIONS: "fuel_exceptions",
-        DRIVER_REGISTRY: "driver_registry", DRIVER_ASSIGNMENTS: "driver_assignments",
-        DRIVER_COMPLIANCE: "driver_compliance", DRIVER_FUEL: "driver_fuel",
-        DRIVER_SCORECARD: "driver_scorecard",
-      };
-      const reportType: ReportType = typeMap[report.report_type.toUpperCase()] || "trips";
-      const allImeis = devices.map((d) => d.device_imei);
-      const { sd, ed } = getDrawerDateRange();
-      await generateReport(reportType, format, {
-        report_devices: allImeis,
-        start_date: sd,
-        end_date: ed,
-        origin_user: ownerUid,
-      });
-      onToast(`${label} report re-downloaded successfully!`, "success");
-      onRefresh();
+      await redownloadReport(report, ownerUid);
+      onToast(`${label} report downloaded again.`, "success");
     } catch (e) {
-      let msg = "Failed to re-generate report.";
-      if (e instanceof Error) {
-        msg = e.message.startsWith("NO_DATA::")
-          ? "No data found. Try generating a new report from the form with a specific date range."
-          : e.message;
-      }
-      onToast(msg, "error");
+      onToast(redownloadError(e), "error");
     } finally {
       setDrawerRegenerating(false);
     }
@@ -388,6 +384,23 @@ function ReportDetailsDrawer({
             <DetailRow label="Status" value={isClientDownload ? "Downloaded to device" : statusInfo.label} />
             <DetailRow label="Date Generated" value={dateStr} />
             <DetailRow label="Request ID" value={report.file_request_uid} mono />
+            {madeWith && (
+              <>
+                <DetailRow label="Period" value={`${madeWith.start_date} to ${madeWith.end_date}`} />
+                {!report.report_type.toUpperCase().startsWith("DRIVER_") && (
+                  <DetailRow label="Vehicles" value={String(madeWith.report_devices.length)} />
+                )}
+                {madeWith.report_drivers && (
+                  <DetailRow
+                    label="Drivers"
+                    value={madeWith.report_drivers.length ? String(madeWith.report_drivers.length) : "All drivers"}
+                  />
+                )}
+                {madeWith.speed_limit != null && (
+                  <DetailRow label="Speed limit" value={`${madeWith.speed_limit} km/h`} />
+                )}
+              </>
+            )}
             <DetailRow
               label="File"
               value={
@@ -403,7 +416,12 @@ function ReportDetailsDrawer({
           {/* Action buttons */}
           <div className="mt-6 flex flex-col gap-2">
             {/* Re-download — for client-generated reports */}
-            {isClientDownload && (
+            {isClientDownload && !reproducible && (
+              <div className="rounded-lg bg-[#F8FAFC] border border-[#E9EDEF] px-3 py-2.5 text-[12px] text-[#667781]">
+                {NOT_REPRODUCIBLE}
+              </div>
+            )}
+            {isClientDownload && reproducible && (
               <button
                 onClick={handleDrawerRegenerate}
                 disabled={drawerRegenerating}
@@ -412,7 +430,7 @@ function ReportDetailsDrawer({
                 {drawerRegenerating ? (
                   <>
                     <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Re-generating...
+                    Downloading again...
                   </>
                 ) : (
                   <>&#11015; Re-download Report</>
@@ -1134,16 +1152,17 @@ function GenerateForm({
 function ReportHistory({
   reports,
   loading,
+  loadFailed = false,
   ownerUid,
-  devices,
   onRefresh,
   onDeleted,
   onToast,
 }: {
   reports: PreviousReport[];
   loading: boolean;
+  /** The list couldn't be loaded: don't call it empty. */
+  loadFailed?: boolean;
   ownerUid: string;
-  devices: ClientDevice[];
   onRefresh: () => void;
   onDeleted: () => void;
   onToast: (msg: string, type: "success" | "error") => void;
@@ -1217,82 +1236,16 @@ function ReportHistory({
     window.open(url, "_blank", "noopener,noreferrer");
   };
 
-  /**
-   * Parse the report's datestamp to determine when it was originally generated,
-   * then build a date range: 90 days before that date → that date.
-   * Falls back to 90 days before today → today if parsing fails.
-   */
-  const getRegenDateRange = (report: PreviousReport): { sd: string; ed: string } => {
-    let endDate = new Date();
-    const raw = report.file_datestamp;
-    if (raw) {
-      // Extract DD-MM-YYYY from "DD-MM-YYYY_..." or "DD-MM-YYYY ..."
-      const dateMatch = raw.match(/^(\d{2})-(\d{2})-(\d{4})/);
-      if (dateMatch) {
-        const parsed = new Date(
-          parseInt(dateMatch[3], 10),
-          parseInt(dateMatch[2], 10) - 1,
-          parseInt(dateMatch[1], 10),
-        );
-        if (!isNaN(parsed.getTime())) endDate = parsed;
-      }
-    }
-    const startDate = new Date(endDate);
-    startDate.setDate(startDate.getDate() - 90);
-    return { sd: formatDateForApi(startDate), ed: formatDateForApi(endDate) };
-  };
-
-  /** Re-generate a client-side report (one that was originally generated in the browser). */
+  /** Download a browser-made report again, exactly as it was made. */
   const handleRegenerate = async (report: PreviousReport) => {
-    if (devices.length === 0) {
-      onToast("No devices available. Cannot re-generate report.", "error");
-      return;
-    }
     setRegenerating(report.file_request_uid);
     try {
-      // Parse format from file_link: "client-download-pdf" → "pdf", "client-download-excel" → "excel"
-      const formatStr = report.file_link.replace("client-download-", "").toLowerCase();
-      const format: ReportFormat = formatStr === "excel" ? "excel" : "pdf";
-
-      // Map report_type (uppercase from backend) to our ReportType
-      const typeMap: Record<string, ReportType> = {
-        TRIPS: "trips", OVERSPEEDING: "overspeeding", FUEL: "fuel",
-        GEOZONE: "geozone", NIGHT_DRIVING: "night_driving",
-        IDILING: "IDILING", PARKING: "PARKING",
-        FUEL_ISSUANCE: "fuel_issuance", FUEL_CONSUMPTION: "fuel_consumption",
-        FUEL_EXCEPTIONS: "fuel_exceptions",
-        DRIVER_REGISTRY: "driver_registry", DRIVER_ASSIGNMENTS: "driver_assignments",
-        DRIVER_COMPLIANCE: "driver_compliance", DRIVER_FUEL: "driver_fuel",
-        DRIVER_SCORECARD: "driver_scorecard",
-      };
-      const reportType: ReportType = typeMap[report.report_type.toUpperCase()] || "trips";
-
-      // Use all customer devices; date range = 90 days ending at the report's original creation date
-      const allImeis = devices.map((d) => d.device_imei);
-      const { sd, ed } = getRegenDateRange(report);
-
-      console.log("[Reports] Re-generating:", { reportType, format, devices: allImeis.length, sd, ed });
-
-      await generateReport(reportType, format, {
-        report_devices: allImeis,
-        start_date: sd,
-        end_date: ed,
-        origin_user: ownerUid,
-      });
-
-      onToast(`${report.report_type} report re-downloaded successfully!`, "success");
-      onRefresh();
+      await redownloadReport(report, ownerUid);
+      const label = REPORT_TYPE_LABELS[LOGGED_REPORT_TYPES[report.report_type.toUpperCase()]]
+        || report.report_type;
+      onToast(`${label} report downloaded again.`, "success");
     } catch (e) {
-      console.error("[Reports] Re-generation failed:", e);
-      let msg = "Failed to re-generate report.";
-      if (e instanceof Error) {
-        if (e.message.startsWith("NO_DATA::")) {
-          msg = "No data found. Try generating a new report from the form with a specific date range.";
-        } else {
-          msg = e.message;
-        }
-      }
-      onToast(msg, "error");
+      onToast(redownloadError(e), "error");
     } finally {
       setRegenerating(null);
     }
@@ -1307,7 +1260,6 @@ function ReportHistory({
           onClose={() => setDetailReport(null)}
           onToast={onToast}
           onRefresh={() => { setDetailReport(null); onRefresh(); }}
-          devices={devices}
           ownerUid={ownerUid}
         />
       )}
@@ -1397,6 +1349,16 @@ function ReportHistory({
             <span className="text-[12px] text-[#667781]">Loading reports...</span>
           </div>
         </div>
+      ) : filtered.length === 0 && loadFailed && reports.length === 0 ? (
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center">
+            <div className="text-[28px] mb-2">&#9888;</div>
+            <p className="text-[13px] font-black text-[#111B21] mb-1">Couldn't load your reports</p>
+            <p className="text-[12px] text-[#667781]">
+              Your reports are not shown because the list didn't load. Click Refresh to try again.
+            </p>
+          </div>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center">
@@ -1463,8 +1425,8 @@ function ReportHistory({
                         {isClientDownload ? (
                           <button
                             onClick={() => handleRegenerate(r)}
-                            disabled={regenerating === r.file_request_uid}
-                            title="Re-download report"
+                            disabled={regenerating === r.file_request_uid || !canRedownload(r)}
+                            title={canRedownload(r) ? "Re-download report" : NOT_REPRODUCIBLE}
                             className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[var(--brand)]/10 border border-[var(--brand)]/30 text-[var(--brand)] text-[12px] cursor-pointer hover:bg-[var(--brand)]/20 disabled:opacity-50 transition-all"
                           >
                             {regenerating === r.file_request_uid ? (
@@ -1620,7 +1582,11 @@ export function ReportsPage() {
     } catch (err) {
       // Keep whatever is already listed — the list shouldn't flicker to
       // "No Reports" on a blip — but say that it is not up to date.
-      setReportsError(err instanceof Error ? err.message : "Couldn't refresh the list of reports.");
+      setReportsError(
+        err instanceof ApiError && err.apiMessage
+          ? `Couldn't load your previous reports: ${err.apiMessage}`
+          : "Couldn't load your previous reports. Check your connection and try again.",
+      );
     } finally {
       setReportsLoading(false);
     }
@@ -1716,8 +1682,8 @@ export function ReportsPage() {
               <ReportHistory
                 reports={reports}
                 loading={reportsLoading}
+                loadFailed={reportsError !== null}
                 ownerUid={ownerUid}
-                devices={devices}
                 onRefresh={fetchReports}
                 onDeleted={fetchReports}
                 onToast={showToast}

@@ -34,6 +34,10 @@ function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<EventNotification[]>([]);
   const [loading, setLoading] = useState(false);
+  // The list couldn't load. The server answers "none" with an empty list, so
+  // a failure is a real one: it used to show "No notifications yet".
+  const [listFailed, setListFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Alerts are filed under the client (account_root) and under the user's
@@ -64,9 +68,10 @@ function NotificationBell() {
     if (!open || !owners) return;
     let cancelled = false;
     setLoading(true);
+    setListFailed(false);
     getNotificationsForOwners(owners.split(","))
       .then((rows) => { if (!cancelled) setNotifications(rows); })
-      .catch(() => { if (!cancelled) setNotifications([]); })
+      .catch(() => { if (!cancelled) { setNotifications([]); setListFailed(true); } })
       .finally(() => { if (!cancelled) setLoading(false); });
 
     // Mark all as read when the bell is opened — clears the badge
@@ -83,7 +88,7 @@ function NotificationBell() {
     }
 
     return () => { cancelled = true; };
-  }, [open, owners]);
+  }, [open, owners, reloadKey]);
 
   // Close on outside click
   useEffect(() => {
@@ -141,6 +146,18 @@ function NotificationBell() {
             {loading ? (
               <div className="flex items-center justify-center py-8">
                 <div className="w-5 h-5 border-2 border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
+              </div>
+            ) : listFailed ? (
+              <div className="py-8 px-4 text-center">
+                <div className="text-[24px] mb-2">&#9888;</div>
+                <p className="text-[12px] text-[#B91C1C] mb-2">Couldn't load your notifications.</p>
+                <button
+                  type="button"
+                  onClick={() => setReloadKey((k) => k + 1)}
+                  className="h-7 px-3 rounded-lg border border-[#E9EDEF] bg-white text-[11px] font-black text-[#667781] cursor-pointer hover:bg-[#F0F2F5]"
+                >
+                  Try again
+                </button>
               </div>
             ) : recentNotifs.length === 0 ? (
               <div className="py-8 text-center">

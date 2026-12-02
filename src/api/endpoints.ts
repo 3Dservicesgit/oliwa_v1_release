@@ -101,6 +101,9 @@ export const ENDPOINTS = {
     CREATE:   "/tokens/create",
     BY_ID:    "/tokens",               // append /{token_id}
     BUY:      "/payments/tokens/buy",
+    /** Request an invoice for a package Mobile Money can't pay (not UGX/KES).
+     *  POST {data:{token_id, quantity}} → recorded "open"; staff issue it. */
+    INVOICE_REQUESTS: "/payments/invoice-requests",
     TRANSFER: "/tokens/transfer",
     BALANCE:  "/tokens",               // append /{client_uid}/balance
     BUDGET_OFFER: "/tokens/budget-offer", // POST {data:{currency, amount}}

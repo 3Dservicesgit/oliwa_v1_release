@@ -109,9 +109,8 @@ export default function App() {
         </div>
       </div>
 
-      <footer className="hidden md:flex items-center h-[22px] bg-white border-t border-[#E9EDEF] px-3 text-[11px] text-[#667781] overflow-x-auto whitespace-nowrap shrink-0">
-        Kafka lag 4.8s • Redis p95 3ms • Cassandra p95 27ms • SSE clients 2.1k • Uptime 99.82%
-      </footer>
+      {/* No status footer: the old one ("Kafka lag 4.8s • Redis p95 3ms …")
+          was fixed text, shown to customers as if it were live. */}
     </div>
     </WaswaProvider>
     </BrandingProvider>

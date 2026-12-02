@@ -7,11 +7,12 @@
  *   BOTTOM SCROLL: Incident Timeline → Delivery Audit + Trash → Runbooks
  *   MODALS:        Create Rule (7-tab HITL wizard)
  *
- * Right panel: WaswaTriagePanel (shared component, already matches mockup)
+ * No Waswa side panel: the mockup's "Waswa AI Triage" panel was hardcoded
+ * (mint-token advice, mobile-money rates, a kill-switch, HITL approvals) and
+ * customers read it as Waswa's real advice. Waswa is the chat (WaswaProvider).
  */
 import React, { useState } from "react";
 import { SampleDataNotice } from "../../components/ui";
-import { WaswaTriagePanel, useWaswa } from "../../components/waswa";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Colour helpers
@@ -113,7 +114,6 @@ const MODAL_TABS = ["Basics","Trigger","Conditions","Channels","Token Cost","Esc
 export function AlarmFactoryPage() {
   const [createRuleOpen, setCreateRuleOpen] = useState(false);
   const [modalTab, setModalTab] = useState("Conditions");
-  const waswa = useWaswa();
 
   return (
     <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
@@ -478,8 +478,6 @@ export function AlarmFactoryPage() {
         </div>
       </main>
 
-      {/* ── Waswa AI Triage Blade (right panel) ─────────────────────────────── */}
-      <WaswaTriagePanel waswaOn={waswa.on} onToggleWaswa={waswa.toggle} />
 
       {/* ── Create Rule Modal ───────────────────────────────────────────────── */}
       {createRuleOpen && (

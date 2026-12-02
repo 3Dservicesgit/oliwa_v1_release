@@ -16,6 +16,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { useGuardedMutation, GuardedButton } from "../../auth/guards";
 import { parseGeozoneGeometry } from "../../api/types/geozones.types";
 import type { ParsedGeozone, LatLng, Geozone } from "../../api/types";
+import { ApiError } from "../../api/types";
 import {
   emptyDraft,
   draftFromZone,
@@ -82,8 +83,18 @@ export function GeofencesPage() {
         }
       })
       .catch((err: unknown) => {
-        setLoadError(err instanceof Error ? err.message : "Couldn't load your geofences.");
         setGeozones([]);
+        // An account with no geofences gets 400 "No Geozones Found": that is
+        // the empty state, not a failure (it showed a red error + Try again).
+        if (err instanceof ApiError && err.status === 400
+            && /^no geozones found/i.test((err.apiMessage ?? "").trim())) {
+          return;
+        }
+        setLoadError(
+          err instanceof ApiError && err.apiMessage
+            ? `Couldn't load your geofences: ${err.apiMessage}`
+            : "Couldn't load your geofences. Check your connection and try again.",
+        );
       })
       .finally(() => setLoading(false));
   }, [authState.accountRoot]);
@@ -245,15 +256,22 @@ export function GeofencesPage() {
       setDeleteError(null);
       try {
         const res = await deleteGeozone(deleteConfirm.geozone_uid);
-        if (res.status === "success") {
-          setGeozones((prev) =>
-            prev.filter((g) => g.geozone_uid !== deleteConfirm.geozone_uid),
-          );
-          if (selectedUid === deleteConfirm.geozone_uid) setSelectedUid(null);
+        if (res.status !== "success") {
+          // The dialog used to close here as if it had worked.
+          setDeleteError(res.message || "Failed to delete geofence. It was not deleted.");
+          return;
         }
+        setGeozones((prev) =>
+          prev.filter((g) => g.geozone_uid !== deleteConfirm.geozone_uid),
+        );
+        if (selectedUid === deleteConfirm.geozone_uid) setSelectedUid(null);
         setDeleteConfirm(null);
       } catch (err) {
-        setDeleteError(err instanceof Error ? err.message : "Failed to delete geofence.");
+        setDeleteError(
+          err instanceof ApiError && err.apiMessage
+            ? `Failed to delete geofence: ${err.apiMessage}`
+            : "Failed to delete geofence. It was not deleted — please try again.",
+        );
       }
     }, [deleteConfirm, selectedUid]),
   );

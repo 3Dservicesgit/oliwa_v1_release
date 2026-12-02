@@ -115,6 +115,8 @@ export default function GatehousePage() {
   // ── Device list ────────────────────────────────────────────────────────
   const [devices, setDevices]       = useState<DeviceOption[]>([]);
   const [devLoading, setDevLoading] = useState(true);
+  const [devError, setDevError] = useState<string | null>(null);
+  const [devReload, setDevReload] = useState(0);
   const [selImei, setSelImei]       = useState("");
   const [deviceSearch, setDeviceSearch] = useState("");
 
@@ -239,10 +241,19 @@ export default function GatehousePage() {
   }, []);
 
   // ── Load devices ───────────────────────────────────────────────────────
+  // Every failure here used to go only to the browser console, leaving an
+  // empty "— Select a vehicle —" list that looked like an account with no
+  // vehicles. devError says what happened; devReload is Try again.
   useEffect(() => {
     (async () => {
+      setDevLoading(true);
+      setDevError(null);
       const rawUid = getCookie("_nvxs_account_uid") ?? "";
-      if (!rawUid) { console.warn("[TrackPlayback] No account UID cookie — skipping device fetch"); setDevLoading(false); return; }
+      if (!rawUid) {
+        setDevError("Couldn't tell which account you're signed in to. Reload the page, or sign in again.");
+        setDevLoading(false);
+        return;
+      }
       const cookieType = (getCookie("_nvxs_account_type") ?? "client").toLowerCase();
       // Backend recognises "client", "inhouse", "service_provider" — map "customer" → "client"
       const dataLevel   = (cookieType === "customer" || cookieType === "client") ? "client" : cookieType;
@@ -271,13 +282,25 @@ export default function GatehousePage() {
           setDevices(devs);
           if (wantedImei && devs.some((d) => d.imei === wantedImei)) setSelImei(wantedImei);
           else if (devs.length === 1) setSelImei(devs[0].imei);
+        } else if (/^no devices found/i.test(String(resp?.message ?? "").trim())) {
+          // The server's answer for an account with no vehicles: empty, not broken.
+          setDevices([]);
+        } else {
+          setDevError(`Couldn't load your vehicles${resp?.message ? `: ${resp.message}` : "."}`);
         }
-      } catch (err) { console.error("[TrackPlayback] device fetch failed:", err); }
+      } catch (err) {
+        console.error("[TrackPlayback] device fetch failed:", err);
+        setDevError(
+          err instanceof Error && /timed out/i.test(err.message)
+            ? "Loading your vehicles took too long. Try again."
+            : "Couldn't load your vehicles. Check your connection and try again.",
+        );
+      }
       setDevLoading(false);
     })();
   // The link's vehicle is read once, when the list arrives.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [devReload]);
 
   // ── Load geofences (naming is best-effort) ─────────────────────────────
   useEffect(() => {
@@ -654,6 +677,21 @@ export default function GatehousePage() {
             <label className="text-[11px] font-bold text-[#667781] block mb-1" htmlFor="tp-device">Vehicle</label>
             {devLoading ? (
               <div className="h-9 rounded-lg border border-[#E9EDEF] bg-[#F8F9FA] flex items-center px-3 text-[12px] text-[#667781]">Loading vehicles…</div>
+            ) : devError ? (
+              <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#B91C1C] flex items-center justify-between gap-2">
+                <span>{devError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDevReload((n) => n + 1)}
+                  className="shrink-0 h-7 px-2.5 rounded-md border border-[#FECACA] bg-white text-[10px] font-black text-[#B91C1C] cursor-pointer hover:bg-[#FEF2F2]"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : devices.length === 0 ? (
+              <div className="h-9 rounded-lg border border-[#E9EDEF] bg-[#F8F9FA] flex items-center px-3 text-[12px] text-[#667781]">
+                No vehicles on your account yet.
+              </div>
             ) : (
               <>
                 {devices.length > 5 && (

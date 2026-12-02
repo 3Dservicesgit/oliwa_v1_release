@@ -355,6 +355,9 @@ export function MyListings() {
   const [listings, setListings] = useState<VebaListing[]>([]);
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState<string | null>(null);
+  // A failed Pause / Reactivate / Archive. Shown above the list, which stays:
+  // it used to replace the whole tab with "Could not load listings: …".
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pendingUid, setPendingUid] = useState<string | null>(null);
   const [editingListing, setEditingListing] = useState<VebaListing | null>(null);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
@@ -370,7 +373,11 @@ export function MyListings() {
     setLoading(true);
     setError(null);
     try {
-      const data = await getVebaListings(authState.accountRoot);
+      // scope "owner": this account's own listings in every status. Without
+      // it the server answered with the public marketplace — every fleet's
+      // active public listings — so a paused, archived or private listing of
+      // your own never appeared and could not be reactivated or unarchived.
+      const data = await getVebaListings(authState.accountRoot, { params: { scope: "owner" } });
       setListings(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load listings.");
@@ -405,11 +412,12 @@ export function MyListings() {
       if (!ok) return;
     }
     setPendingUid(uid);
+    setActionError(null);
     try {
       await mutation.mutate(uid);
       await fetchListings();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed.");
+      setActionError(err instanceof Error ? err.message : "The change could not be saved.");
     } finally {
       setPendingUid(null);
     }
@@ -428,8 +436,15 @@ export function MyListings() {
 
   if (error) {
     return (
-      <div className="bg-white border border-[#FFD6D6] rounded-xl p-6 text-[12px] text-[#B00020]">
-        Could not load listings: {error}
+      <div className="bg-white border border-[#FFD6D6] rounded-xl p-6 text-[12px] text-[#B00020] flex items-center justify-between gap-3">
+        <span>Could not load listings: {error}</span>
+        <button
+          type="button"
+          onClick={fetchListings}
+          className="shrink-0 px-3 py-1.5 text-[11px] font-extrabold rounded-md border border-[#FFD6D6] bg-white text-[#B00020] hover:bg-[#FEF2F2] cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -479,6 +494,19 @@ export function MyListings() {
 
   return (
     <div className="flex flex-col gap-3">
+      {actionError && (
+        <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-2.5 text-[12px] text-[#B91C1C] flex items-center justify-between gap-3">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss"
+            className="shrink-0 border-0 bg-transparent text-[#B91C1C] font-black cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="bg-white border border-[#E9EDEF] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
         <div className="shrink-0">

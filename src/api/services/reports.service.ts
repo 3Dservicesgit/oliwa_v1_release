@@ -30,6 +30,7 @@ import type {
   GenerateReportRequest,
   GenerateReportResponse,
   PreviousReport,
+  ReportParams,
   ReportStatus,
   AvailableReportType,
 } from "../types";
@@ -57,6 +58,50 @@ export function formatDateForApi(date: Date): string {
   return `${dd}-${mm}-${yyyy}`;
 }
 
+// ── History ────────────────────────────────────────────────────────────────
+
+/** What a report was made with — kept with its history row so Re-download
+ *  repeats exactly that report (vehicles, dates, speed limit, drivers,
+ *  Summary columns), not a guess. */
+export function reportParamsOf(format: ReportFormat, payload: GenerateReportRequest): ReportParams {
+  const params: ReportParams = {
+    format,
+    start_date: payload.start_date,
+    end_date: payload.end_date,
+    report_devices: payload.report_devices ?? [],
+  };
+  if (payload.report_state) params.report_state = payload.report_state;
+  if (payload.speed_limit != null) params.speed_limit = payload.speed_limit;
+  if (payload.report_drivers) params.report_drivers = payload.report_drivers;
+  if (payload.summary_config) params.summary_config = payload.summary_config;
+  return params;
+}
+
+/** Add the report to Previous Reports, with its settings. Never blocks the
+ *  download that already happened; a re-download passes log=false so it
+ *  doesn't add a second row for the same report. */
+async function logDownload(
+  type: string,
+  format: ReportFormat,
+  logFormat: string,
+  payload: GenerateReportRequest,
+  log: boolean,
+): Promise<void> {
+  if (!log) return;
+  try {
+    await post(ENDPOINTS.REPORTS.LOG_DOWNLOAD, {
+      data: {
+        report_caller: payload.origin_user,
+        report_type: type,
+        format: logFormat,
+        params: reportParamsOf(format, payload),
+      },
+    });
+  } catch (logErr) {
+    console.warn("[Reports] Failed to log report download (non-blocking):", logErr);
+  }
+}
+
 // ── Generate report ─────────────────────────────────────────────────────────
 
 /**
@@ -72,11 +117,13 @@ export async function generateReport(
   format: ReportFormat,
   payload: GenerateReportRequest,
   opts?: RequestOptions,
+  /** false for a re-download: the report is already in Previous Reports. */
+  log = true,
 ): Promise<ApiResponse<GenerateReportResponse>> {
   // ── FuelMath reports: their own route and generator ─────────────────────
-  if (isFuelReport(type)) return generateFuelReport(type, format, payload, opts);
+  if (isFuelReport(type)) return generateFuelReport(type, format, payload, opts, log);
   // ── Driver reports: chosen by driver, their own route and generator ─────
-  if (isDriverReport(type)) return generateDriverReport(type, format, payload, opts);
+  if (isDriverReport(type)) return generateDriverReport(type, format, payload, opts, log);
 
   // ── Client-side report types ─────────────────────────────────────────────
   // These fetch data from lightweight JSON endpoints, then generate PDF/Excel
@@ -150,18 +197,7 @@ export async function generateReport(
       throw new Error("Failed to generate the summary report. Please try again.");
     }
 
-    // Log the download
-    try {
-      await post(ENDPOINTS.REPORTS.LOG_DOWNLOAD, {
-        data: {
-          report_caller: payload.origin_user,
-          report_type: type,
-          format: "summary",
-        },
-      });
-    } catch (logErr) {
-      console.warn("[Reports] Failed to log summary download (non-blocking):", logErr);
-    }
+    await logDownload(type, format, "summary", payload, log);
 
     return { data: { file_url: "client-generated" } } as ApiResponse<GenerateReportResponse>;
   }
@@ -291,20 +327,9 @@ export async function generateReport(
       throw new Error("Failed to generate the report file. Please try again.");
     }
 
-    // Log the client-side report to the backend so it appears in Previous Reports
-    // Fire-and-forget — don't block the user if this fails
-    try {
-      await post(ENDPOINTS.REPORTS.LOG_DOWNLOAD, {
-        data: {
-          report_caller: payload.origin_user,
-          report_type: type,
-          format: format,
-        },
-      });
-      console.log(`[Reports] Logged ${typeLabel} ${format} download to backend`);
-    } catch (logErr) {
-      console.warn("[Reports] Failed to log report download (non-blocking):", logErr);
-    }
+    // Log the client-side report to the backend so it appears in Previous
+    // Reports, with its settings. Never blocks the download.
+    await logDownload(type, format, format, payload, log);
 
     // Return a synthetic success response
     return { data: { file_url: "client-generated" } } as ApiResponse<GenerateReportResponse>;
@@ -340,6 +365,7 @@ async function generateFuelReport(
   format: ReportFormat,
   payload: GenerateReportRequest,
   opts?: RequestOptions,
+  log = true,
 ): Promise<ApiResponse<GenerateReportResponse>> {
   const fuelGen = await import("../../utils/fuelReportGenerator");
   const label = fuelGen.FUEL_REPORTS[type].title;
@@ -386,13 +412,7 @@ async function generateFuelReport(
   }
 
   // Logged so it appears in Previous Reports; never blocks the download.
-  try {
-    await post(ENDPOINTS.REPORTS.LOG_DOWNLOAD, {
-      data: { report_caller: payload.origin_user, report_type: type, format },
-    });
-  } catch (logErr) {
-    console.warn("[Reports] Failed to log fuel report download (non-blocking):", logErr);
-  }
+  await logDownload(type, format, format, payload, log);
   return { data: { file_url: "client-generated" } } as ApiResponse<GenerateReportResponse>;
 }
 
@@ -418,6 +438,7 @@ async function generateDriverReport(
   format: ReportFormat,
   payload: GenerateReportRequest,
   opts?: RequestOptions,
+  log = true,
 ): Promise<ApiResponse<GenerateReportResponse>> {
   const gen = await import("../../utils/driverReportGenerator");
   const label = gen.DRIVER_REPORTS[type].title;
@@ -453,13 +474,10 @@ async function generateDriverReport(
     throw new Error("Failed to generate the report file. Please try again.");
   }
 
-  try {
-    await post(ENDPOINTS.REPORTS.LOG_DOWNLOAD, {
-      data: { report_caller: payload.origin_user, report_type: type, format: format === "pdf" ? "pdf" : "excel" },
-    });
-  } catch (logErr) {
-    console.warn("[Reports] Failed to log driver report download (non-blocking):", logErr);
-  }
+  // Driver reports have no Summary: a summary request is built as Excel, and
+  // is kept as Excel so a re-download gives the same file.
+  const madeAs: ReportFormat = format === "pdf" ? "pdf" : "excel";
+  await logDownload(type, madeAs, madeAs, payload, log);
   return { data: { file_url: "client-generated" } } as ApiResponse<GenerateReportResponse>;
 }
 
@@ -511,30 +529,33 @@ export async function getAllPreviousReports(
     return [];
   }
 
+  let reports: PreviousReport[];
   try {
     // The /trips endpoint returns ALL report types for this owner
     // (trips, fuel, overspeeding, idling, parking, ignition_on, etc.)
     const res = await getReportsByType(ownerUid, "trips", opts);
-    const reports = Array.isArray(res?.data) ? res.data : [];
-
-    // Deduplicate by file_request_uid as a safety net
-    const seen = new Set<string>();
-    const unique = reports.filter((r) => {
-      if (!r.file_request_uid || seen.has(r.file_request_uid)) return false;
-      seen.add(r.file_request_uid);
-      return true;
-    });
-
-    // Sort newest first by datestamp
-    unique.sort((a, b) => {
-      return (b.file_datestamp || "").localeCompare(a.file_datestamp || "");
-    });
-
-    return unique;
-  } catch {
-    // 400 "No Reports Data Found" — customer has no reports yet
-    return [];
+    reports = Array.isArray(res?.data) ? res.data : [];
+  } catch (err) {
+    // The server answers 400 "No Reports Data Found" when there are none:
+    // that is an empty list. Anything else is a failure the page must show —
+    // it used to be returned as an empty list too, so a list that couldn't
+    // load read "No Reports Yet".
+    if (err instanceof ApiError && err.status === 400 && /no reports data found/i.test(err.apiMessage ?? "")) {
+      return [];
+    }
+    throw err;
   }
+
+  // Deduplicate by file_request_uid as a safety net
+  const seen = new Set<string>();
+  // Newest first: the server already orders by id, descending. (Re-sorting
+  // here compared "DD-MM-YYYY_hh:mm:ssAM" as text, which ordered by day of
+  // the month: 30 January came before 1 December.)
+  return reports.filter((r) => {
+    if (!r.file_request_uid || seen.has(r.file_request_uid)) return false;
+    seen.add(r.file_request_uid);
+    return true;
+  });
 }
 
 // ── Report status ───────────────────────────────────────────────────────────

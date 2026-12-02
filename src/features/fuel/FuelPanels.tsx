@@ -77,10 +77,25 @@ export function RecordFuelPanel({ units, profiles, capabilities, initialImei, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The driver list and station suggestions couldn't load. Both answer "none"
+  // with an empty list, so this is a real failure; it used to leave only
+  // "Not known" / no suggestions, with nothing said.
+  const [listsError, setListsError] = useState<{ drivers?: string; stations?: string }>({});
+  const [listsReload, setListsReload] = useState(0);
   useEffect(() => {
-    getDrivers("active").then(setDrivers).catch(() => setDrivers([]));
-    getFuelStations().then(setStations).catch(() => setStations([]));
-  }, []);
+    getDrivers("active")
+      .then((d) => { setDrivers(d); setListsError((p) => ({ ...p, drivers: undefined })); })
+      .catch((e) => { setDrivers([]); setListsError((p) => ({ ...p, drivers: errText(e) })); });
+    getFuelStations()
+      .then((s) => { setStations(s); setListsError((p) => ({ ...p, stations: undefined })); })
+      .catch((e) => { setStations([]); setListsError((p) => ({ ...p, stations: errText(e) })); });
+  }, [listsReload]);
+  const listRetry = (
+    <button type="button" onClick={() => setListsReload((n) => n + 1)}
+      className="ml-1 underline bg-transparent border-0 p-0 text-[#B91C1C] font-bold cursor-pointer">
+      Try again
+    </button>
+  );
 
   // Picking a vehicle fills in its fuel type and assigned driver.
   useEffect(() => {
@@ -220,6 +235,11 @@ export function RecordFuelPanel({ units, profiles, capabilities, initialImei, on
           </select>
           {driverUid && <button type="button" aria-label="Clear driver" className={BTN} onClick={() => { setDriverUid(""); setDriverFromVehicle(false); }}>✕</button>}
         </div>
+        {listsError.drivers && (
+          <p className="mt-1 text-[11px] text-[#B91C1C]">
+            Couldn't load your drivers ({listsError.drivers}), so only "Not known" is listed.{listRetry}
+          </p>
+        )}
         {hint("driver", driverUid
           ? (driverFromVehicle ? "Assigned to this vehicle." : undefined)
           : "Leave empty if you don't know. The driver assigned to the vehicle at that time is used, if any.")}
@@ -269,6 +289,11 @@ export function RecordFuelPanel({ units, profiles, capabilities, initialImei, on
         <input id="fuel-station" list="fuel-stations" className={`${INPUT} ${bad("station")}`} value={station} onChange={(e) => setStation(e.target.value)} placeholder="e.g. Shell Jinja Road" />
         <datalist id="fuel-stations">{stations.map((s) => <option key={s} value={s} />)}</datalist>
         {hint("station")}
+        {listsError.stations && (
+          <p className="mt-1 text-[11px] text-[#B91C1C]">
+            Couldn't load your earlier locations ({listsError.stations}); you can still type one.{listRetry}
+          </p>
+        )}
       </div>
 
       <div>

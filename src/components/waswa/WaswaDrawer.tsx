@@ -8,13 +8,16 @@
  *   Header:  "Waswa AI • Co-Pilot Chat" + ON/OFF toggle
  *   Body:    AI (left, grey bubble) + user (right, green bubble). AI answers
  *            show a "Verified" chip when a 3D Services-approved answer was
- *            used, and Helpful / Wrong buttons. "Wrong" goes to the review
+ *            used, and Helpful / Wrong buttons. Answers are shown with
+ *            light formatting (WaswaReplyText): bold, lists, headings. "Wrong" goes to the review
  *            queue in the CMS, where staff correct Waswa.
  *   Chips:   quick prompts (sent as a message unless the caller passes onClick)
  *   Footer:  input + send
  *
  * Conversation threading: the conversation_uid returned by the first reply is
  * sent back with every later message, so the backend keeps one conversation.
+ * New starts a fresh one on the server (new_conversation) and drops any reply
+ * still on its way for the old chat. A question gets REPLY_TIMEOUT_MS.
  *
  * Normally mounted once, by WaswaProvider, for the whole console. `pendingPrompt`
  * lets any page ask a question through it (an "Ask Waswa" box, a suggestion
@@ -24,8 +27,10 @@
  */
 import React, { useState, useRef, useEffect } from "react";
 import { sendWaswaMessage, sendWaswaFeedback } from "../../api/services/waswa.service";
+import { ApiError } from "../../api/types";
 import type { WaswaVerdict, WaswaVerifiedRef } from "../../api/types";
 import { useAssistantName } from "../../branding/branding";
+import { WaswaReplyText } from "./WaswaReplyText";
 
 export interface ChatMessage {
   id:          string;
@@ -57,7 +62,7 @@ const GREETING: ChatMessage = { id: "greeting", role: "ai", text: "" };
 
 function greetingText(name: string): string {
   return `Hi, I'm ${name}. Ask me about your vehicles, tokens, trips or how OLIWA works. `
-    + "If an answer is wrong, tap Wrong and our team will correct it.";
+    + "If an answer is wrong, click Wrong and our team will correct it.";
 }
 
 const DEFAULT_QUICK_ACTIONS = [
@@ -66,10 +71,18 @@ const DEFAULT_QUICK_ACTIONS = [
   { id: "tokens",  label: "How do tracking tokens work?"  },
 ];
 
+// Longer than the server's own limit for one answer, so the server's
+// message arrives first when it can.
+const REPLY_TIMEOUT_MS = 120_000;
+
+/** What to tell a customer when a question or a rating fails. The server's
+ *  own message when it sent one (they are written for people: "You are asking
+ *  too quickly…"), never a request path or a parse error. */
 function errorText(err: unknown, name: string): string {
-  if (err && typeof err === "object" && "message" in err) {
-    return String((err as { message: string }).message);
+  if (err instanceof DOMException && err.name === "AbortError") {
+    return `${name} is taking too long to answer. Please try again.`;
   }
+  if (err instanceof ApiError && err.apiMessage) return err.apiMessage;
   return `${name} could not be reached. Please try again.`;
 }
 
@@ -90,6 +103,15 @@ export function WaswaDrawer({
   const [flagging, setFlagging] = useState<string | null>(null);   // message id
   const [flagNote, setFlagNote] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
+  // Bumped by New: a reply for an older chat is dropped when it arrives.
+  const chatGen = useRef(0);
+  // Set by New: the next question starts a new conversation on the server.
+  // Without it the server resumes this person's last conversation (if it was
+  // active in the past hour), so New only cleared the screen.
+  const startFresh = useRef(false);
+  // The request in flight, so New (or leaving the page) can cancel it.
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
 
   useEffect(() => {
     if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -101,18 +123,25 @@ export function WaswaDrawer({
     const text = raw.trim();
     if (!text || sending || !waswaOn) return;
     const id = `m${Date.now()}`;
+    const gen = chatGen.current;
     setMessages((prev) => retryOf
       ? prev.filter((m) => m.id !== retryOf)
       : [...prev, { id, role: "user", text }]);
     setInput("");
     setSending(true);
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), REPLY_TIMEOUT_MS);
     try {
       const res = await sendWaswaMessage({
         message: text,
         conversation_uid: conversationUid,
         module: moduleName ?? undefined,
-      });
+        new_conversation: (startFresh.current && !conversationUid) || undefined,
+      }, { signal: controller.signal });
+      if (gen !== chatGen.current) return;
       const data = res.data;
+      startFresh.current = false;
       if (data.conversation_uid) setConversationUid(data.conversation_uid);
       setMessages((prev) => [...prev, {
         id: `${id}-reply`,
@@ -122,11 +151,14 @@ export function WaswaDrawer({
         verified: data.verified_answers ?? [],
       }]);
     } catch (err) {
+      if (gen !== chatGen.current) return;
       setMessages((prev) => [...prev, {
         id: `${id}-err`, role: "ai", text: errorText(err, assistantName), error: true, retryText: text,
       }]);
     } finally {
-      setSending(false);
+      window.clearTimeout(timer);
+      if (inFlight.current === controller) inFlight.current = null;
+      if (gen === chatGen.current) setSending(false);
     }
   };
 
@@ -158,6 +190,11 @@ export function WaswaDrawer({
   };
 
   const newChat = () => {
+    chatGen.current += 1;
+    inFlight.current?.abort();
+    inFlight.current = null;
+    startFresh.current = true;
+    setSending(false);
     setMessages([GREETING]);
     setConversationUid(null);
     setFlagging(null);
@@ -251,7 +288,11 @@ export function WaswaDrawer({
                     ✓ Verified answer
                   </span>
                 )}
-                {msg.id === GREETING.id ? greetingText(assistantName) : msg.text}
+                {msg.id === GREETING.id
+                  ? greetingText(assistantName)
+                  : msg.role === "ai" && !msg.error
+                    ? <WaswaReplyText text={msg.text} />
+                    : msg.text}
               </div>
 
               {msg.error && msg.retryText && (
