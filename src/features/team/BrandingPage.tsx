@@ -7,8 +7,10 @@
  * per client in the CMS, for all of the client's administrators or chosen
  * ones. The server checks again on every save.
  *
- * Saving applies at once here and in the app the next time it loads. The
- * server refuses colours that text would not read on, and says why.
+ * Colours are one of the fixed colour schemes the server offers
+ * (branding.defaults.presets); their codes cannot be edited, and the server
+ * refuses anything else. Saving applies at once here and in the app the next
+ * time it loads.
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { resetBranding, saveBranding } from "../../api/services/branding.service";
@@ -58,8 +60,12 @@ export function BrandingPage() {
 
   const changes = useMemo(() => {
     const c: BrandingChanges = {};
-    if (branding.allow_colors && brand.toUpperCase() !== branding.brand_color.toUpperCase()) c.brand_color = brand;
-    if (branding.allow_colors && accent.toUpperCase() !== branding.accent_color.toUpperCase()) c.accent_color = accent;
+    // A scheme is its two colours together: the server takes them as a pair.
+    if (branding.allow_colors && (brand.toUpperCase() !== branding.brand_color.toUpperCase()
+        || accent.toUpperCase() !== branding.accent_color.toUpperCase())) {
+      c.brand_color = brand;
+      c.accent_color = accent;
+    }
     if (branding.allow_assistant_name && name.trim() !== branding.assistant_name) c.assistant_name = name.trim();
     return c;
   }, [brand, accent, name, branding]);
@@ -74,7 +80,7 @@ export function BrandingPage() {
       replace(await saveBranding(changes));
       setNotice("Saved. The console uses it now; the mobile app picks it up the next time it opens.");
     } catch (e) {
-      const { message, fields } = errorOf(e, Object.keys(changes));
+      const { message, fields } = errorOf(e, Object.keys(changes).filter((k) => k !== "accent_color"));
       setFieldErrors(fields);
       setError(Object.keys(fields).length ? null : message);
     } finally {
@@ -94,21 +100,6 @@ export function BrandingPage() {
     }
   };
 
-  const colourField = (label: string, value: string, set: (v: string) => void, key: string, hint: string) => (
-    <div>
-      <label className="block text-[11px] font-extrabold text-[#667781] mb-1" htmlFor={`brand-${key}`}>{label}</label>
-      <div className="flex items-center gap-2">
-        <input type="color" aria-label={`${label} picker`} value={HEX.test(value) ? value : "#000000"}
-          onChange={(e) => set(e.target.value.toUpperCase())} disabled={!branding.allow_colors || busy}
-          className="w-10 h-9 p-0.5 rounded-lg border border-[#E9EDEF] bg-white cursor-pointer disabled:cursor-default" />
-        <input id={`brand-${key}`} value={value} onChange={(e) => set(e.target.value.trim())} maxLength={7}
-          disabled={!branding.allow_colors || busy}
-          className={`w-28 h-9 rounded-lg border px-2 text-[13px] font-mono outline-none ${fieldErrors[key] || (value && !HEX.test(value)) ? "border-[#E53935]" : "border-[#E9EDEF]"}`} />
-      </div>
-      <div className={`text-[11px] mt-1 ${fieldErrors[key] ? "text-[#B00020]" : "text-[#667781]"}`}>{fieldErrors[key] ?? hint}</div>
-    </div>
-  );
-
   return (
     <div className="flex flex-col h-full w-full bg-[#F0F2F5] p-3 gap-3 overflow-y-auto">
       <div className="bg-white border border-[#E9EDEF] rounded-xl px-4 py-3">
@@ -125,26 +116,41 @@ export function BrandingPage() {
         <div className="bg-white border border-[#E9EDEF] rounded-xl p-4 flex flex-col gap-4">
           {branding.allow_colors ? (
             <>
-              <div className="font-black text-[13px] text-[#111B21]">Colours</div>
-              {branding.defaults.presets.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {branding.defaults.presets.map((p) => (
-                    <button key={p.name} type="button" disabled={busy}
-                      onClick={() => { setBrand(p.brand_color); setAccent(p.accent_color); }}
-                      className="h-8 pl-1 pr-3 rounded-full border border-[#E9EDEF] bg-white text-[12px] font-bold text-[#111B21] cursor-pointer flex items-center gap-1.5 hover:bg-[#F8F9FA]">
-                      <span className="w-6 h-6 rounded-full flex overflow-hidden border border-black/10">
+              <div>
+                <div className="font-black text-[13px] text-[#111B21]">Colour scheme</div>
+                <div className="text-[11px] text-[#667781] mt-0.5">
+                  Choose one of the schemes. The main colour is for headers; the accent is for main buttons and highlights.
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" role="radiogroup" aria-label="Colour scheme">
+                {branding.defaults.presets.map((p) => {
+                  const picked = p.brand_color.toUpperCase() === brand.toUpperCase()
+                    && p.accent_color.toUpperCase() === accent.toUpperCase();
+                  return (
+                    <button key={`${p.brand_color}${p.accent_color}`} type="button" role="radio" aria-checked={picked} disabled={busy}
+                      aria-label={`Colour scheme ${p.brand_color} and ${p.accent_color}`}
+                      onClick={() => { setBrand(p.brand_color); setAccent(p.accent_color); setFieldErrors({}); }}
+                      className={`text-left rounded-xl border-2 p-2.5 bg-white cursor-pointer flex items-center gap-2.5 ${
+                        picked ? "border-[#128C7E]" : "border-[#E9EDEF] hover:border-[#CBD5E1]"}`}>
+                      <span className="w-10 h-10 rounded-lg flex overflow-hidden border border-black/10 shrink-0">
                         <span className="w-1/2 h-full" style={{ background: p.brand_color }} />
                         <span className="w-1/2 h-full" style={{ background: p.accent_color }} />
                       </span>
-                      {p.name}
+                      <span className="min-w-0 flex-1 text-[11px] font-mono text-[#111B21]">
+                        {p.brand_color} · {p.accent_color}
+                      </span>
+                      {picked && <span className="text-[#128C7E] text-[14px] font-black shrink-0" aria-hidden>✓</span>}
                     </button>
-                  ))}
+                  );
+                })}
+              </div>
+              {!branding.defaults.presets.some((p) => p.brand_color.toUpperCase() === brand.toUpperCase()
+                  && p.accent_color.toUpperCase() === accent.toUpperCase()) && (
+                <div className="text-[11px] text-[#92400E]">
+                  Your current colours are not one of these schemes. They stay until you choose one.
                 </div>
               )}
-              <div className="flex flex-wrap gap-6">
-                {colourField("Brand colour", brand, setBrand, "brand_color", "Headers and the main colour. White text goes on it.")}
-                {colourField("Accent colour", accent, setAccent, "accent_color", "Main buttons and highlights.")}
-              </div>
+              {fieldErrors.brand_color && <div className="text-[11px] text-[#B00020]">{fieldErrors.brand_color}</div>}
             </>
           ) : (
             <div className="text-[12px] text-[#667781]">3D Services has not enabled colour changes for your account.</div>
@@ -155,11 +161,11 @@ export function BrandingPage() {
           {branding.allow_assistant_name ? (
             <div>
               <label className="block font-black text-[13px] text-[#111B21] mb-1" htmlFor="brand-assistant">Assistant name</label>
-              <input id="brand-assistant" value={name} onChange={(e) => setName(e.target.value)} maxLength={24} disabled={busy}
+              <input id="brand-assistant" value={name} onChange={(e) => setName(e.target.value)} maxLength={35} disabled={busy}
                 placeholder={branding.defaults.assistant_name}
                 className={`w-full max-w-[280px] h-9 rounded-lg border px-3 text-[13px] outline-none ${fieldErrors.assistant_name ? "border-[#E53935]" : "border-[#E9EDEF]"}`} />
               <div className={`text-[11px] mt-1 ${fieldErrors.assistant_name ? "text-[#B00020]" : "text-[#667781]"}`}>
-                {fieldErrors.assistant_name ?? "2 to 24 letters. Your team sees this name, and the assistant introduces itself with it."}
+                {fieldErrors.assistant_name ?? "2 to 35 characters, spaces included. Your team sees this name, and the assistant introduces itself with it."}
               </div>
             </div>
           ) : (
@@ -185,7 +191,7 @@ export function BrandingPage() {
               </button>
             ) : (
               <span className="ml-auto flex items-center gap-2 text-[12px] text-[#111B21]">
-                Go back to OLIWA teal and “{branding.defaults.assistant_name}”?
+                Go back to the default colours and “{branding.defaults.assistant_name}”?
                 <button type="button" onClick={reset} className="h-8 px-3 rounded-lg border-0 bg-[#B00020] text-white text-[12px] font-extrabold cursor-pointer">Reset</button>
                 <button type="button" onClick={() => setConfirmReset(false)} className="h-8 px-3 rounded-lg border border-[#E9EDEF] bg-white text-[12px] font-extrabold cursor-pointer">Cancel</button>
               </span>

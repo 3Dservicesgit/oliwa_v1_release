@@ -226,7 +226,7 @@ export function WaswaDrawer({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[var(--brand-dark)] text-[var(--on-brand)] shrink-0">
           <div className="min-w-0">
-            <div className="font-black text-[14px]">{assistantName} AI • Co-Pilot Chat</div>
+            <div className="font-black text-[14px] truncate" title={`${assistantName} AI • Co-Pilot Chat`}>{assistantName} AI • Co-Pilot Chat</div>
             {moduleName && <div className="text-[10px] opacity-70 truncate">Context: {moduleName}</div>}
           </div>
           <div className="flex items-center gap-2">

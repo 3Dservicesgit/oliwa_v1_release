@@ -397,7 +397,11 @@ function pkgMeta(type?: string) {
 /** A token package as a tile — icon, name, type · product, price, type badge,
  *  description, then `footer` (Buy button, Select button, …). Shared by the
  *  Buy Tokens tab ("Tiles" view) and the Buy by Budget token picker so both
- *  show packages the same way. */
+ *  show packages the same way.
+ *
+ *  Every line has a fixed place so tiles side by side line up: the
+ *  description is always one line (cut with "…", the whole text on hover;
+ *  kept empty when there is none) and the footer sits at the bottom. */
 function PackageTile({
   pkg, footer, selected = false, onClick, onDoubleClick,
 }: {
@@ -416,7 +420,7 @@ function PackageTile({
       onDoubleClick={onDoubleClick}
       title={pkg.token_description || undefined}
       className={[
-        "group flex flex-col gap-2 rounded-xl border bg-white p-3 transition-all",
+        "group flex flex-col gap-2 h-full rounded-xl border bg-white p-3 transition-all",
         onClick ? "cursor-pointer" : "cursor-default",
         selected
           ? "border-[var(--brand)] ring-1 ring-[var(--brand)]/30 bg-[var(--brand)]/5"
@@ -435,10 +439,10 @@ function PackageTile({
         </div>
         <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[var(--brand)]/10 text-[var(--brand)] border border-[var(--brand)]/30 shrink-0">{getPkgKind(pkg)}</span>
       </div>
-      {pkg.token_description && (
-        <p className="text-[11px] text-[#667781] leading-snug line-clamp-2">{pkg.token_description}</p>
-      )}
-      {footer}
+      <p className="text-[11px] text-[#667781] leading-snug truncate">
+        {pkg.token_description || " " /* keeps the line when there is none */}
+      </p>
+      {footer && <div className="mt-auto">{footer}</div>}
     </div>
   );
 }

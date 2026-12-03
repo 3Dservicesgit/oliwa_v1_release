@@ -52,7 +52,7 @@ export function sanitize(raw: unknown): Branding {
   const colour = (k: keyof Branding) =>
     typeof r[k] === "string" && HEX.test(r[k] as string) ? (r[k] as string) : (DEFAULT_BRANDING[k] as string);
   const name = typeof r.assistant_name === "string" && r.assistant_name.trim()
-    ? r.assistant_name.trim().slice(0, 24) : DEFAULT_ASSISTANT_NAME;
+    ? r.assistant_name.trim().slice(0, 35) : DEFAULT_ASSISTANT_NAME;
   return {
     ...DEFAULT_BRANDING,
     brand_color: colour("brand_color"),

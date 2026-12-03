@@ -4,8 +4,8 @@
  * migration 058).
  */
 
+/** A fixed colour scheme. Schemes are unnamed: shown by their colours and codes. */
 export interface BrandingPreset {
-  name: string;
   brand_color: string;
   accent_color: string;
 }
