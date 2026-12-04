@@ -173,6 +173,7 @@ export type {
   GenerateReportRequest,
   GenerateReportResponse,
   PreviousReport,
+  ReportParams,
   ReportStatus,
   AvailableReportType,
 } from "./reports.types";

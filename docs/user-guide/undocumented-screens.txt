@@ -1,0 +1,92 @@
+# Screens with no article, and why. One path per line; text after # is the reason.
+# kb_sync.py `changed` does not report these as uncovered.
+
+# Routes customers have no menu entry for (src/auth/modules.ts): staff or
+# sample-data pages left from the CMS this console was built from.
+src/features/alarm-factory/AlarmFactoryPage.tsx  # route /alarms-factory: not in the menu; mostly sample data (alarms are under Events & Alerts)
+src/features/alarm-factory/components/AlarmKpiGrid.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/CorrelationClustersCard.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/CreateRuleModal.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/DeliveryAuditCard.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/IncidentTimelineCard.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/LiveAlertsTable.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/RulesLibraryTable.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/RunbooksCard.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/TokenizedCostsCard.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/TrashRestoreCard.tsx  # part of Alarm Factory (above)
+src/features/alarm-factory/components/VebaAssignmentCard.tsx  # part of Alarm Factory (above)
+src/features/alarms/AlarmsPage.tsx  # route /alarms: placeholder, not in the menu
+src/features/health/SystemHealthPage.tsx  # route /health: placeholder, staff system health
+src/features/ops-war-room/OpsWarRoomPage.tsx  # route /ops: staff operations, not in the menu
+src/features/ops-war-room/DeviceManagementSection.tsx  # part of Ops War Room (above)
+src/features/ops-war-room/components/AlarmTable.tsx  # part of Ops War Room (above)
+src/features/ops-war-room/components/GatewayTable.tsx  # part of Ops War Room (above)
+src/features/ops-war-room/components/OpsBriefModal.tsx  # part of Ops War Room (above)
+src/features/ops-war-room/components/OpsKpiCard.tsx  # part of Ops War Room (above)
+src/features/ops-war-room/components/TokenBurnChart.tsx  # part of Ops War Room (above)
+src/features/tenant-tower/TenantTowePage.tsx  # route /tenant-tower: staff tenant administration (minting, top-ups), not in the menu
+src/features/tenant-tower/components/AllocateModal.tsx  # part of Tenant Tower (above)
+src/features/tenant-tower/components/CreateSubOrgModal.tsx  # part of Tenant Tower (above)
+src/features/tenant-tower/components/ImportTenantsModal.tsx  # part of Tenant Tower (above)
+src/features/tenant-tower/components/MintModal.tsx  # part of Tenant Tower (above)
+src/features/tenant-tower/components/TopUpModal.tsx  # part of Tenant Tower (above)
+src/features/tenant-tower/components/TrashRestoreModal.tsx  # part of Tenant Tower (above)
+src/features/tokens/TokensPage.tsx  # route /tokens: not in the menu; customers buy tokens under Token Subscription
+src/features/tokens/components/TokenTopupModal.tsx  # part of /tokens (above)
+src/features/billing/BillingPage.tsx  # route /billing: menu entry commented out
+src/features/billing-invoicing/billing-invoicingPage.tsx  # route /billing-invoicing: not in the menu
+src/features/payments/PaymentsPage.tsx  # route /payments: not in the menu
+src/features/money/MoneyPage.tsx  # route /money: staff mobile-money operations, not in the menu
+src/features/asset-digital-twin/AssetDigitalTwinPage.tsx  # route /asset-digital-twin: not in the menu
+src/features/asset-digital-twin/components/AssetTwinBlade.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/AssetsTable.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/CreateAssetModal.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/DigitalTwinCard.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/KpiGrid.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/ListOnVebaDrawer.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/MaintenancePanel.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/MetricCard.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/MetricTile.tsx  # part of Asset Digital Twin (above)
+src/features/asset-digital-twin/components/PaymentsSection.tsx  # part of Asset Digital Twin (above)
+src/features/rbac/RbacPage.tsx  # staff platform RBAC console; customers manage users under User Management
+src/features/rbac/RoleCreatorPage.tsx  # staff platform RBAC (above)
+src/features/rbac/components/EditPermissionModal.tsx  # staff platform RBAC (above)
+src/features/rbac/components/EditRoleModal.tsx  # staff platform RBAC (above)
+src/features/rbac/components/ModulePermissionBlock.tsx  # staff platform RBAC (above)
+src/features/rbac/components/ObjectAclsTable.tsx  # staff platform RBAC (above)
+src/features/rbac/components/PermissionDetailBlade.tsx  # staff platform RBAC (above)
+src/features/rbac/components/PermissionSetsTable.tsx  # staff platform RBAC (above)
+src/features/rbac/components/PoliciesTable.tsx  # staff platform RBAC (above)
+src/features/rbac/components/RbacDetailBlade.tsx  # staff platform RBAC (above)
+src/features/rbac/components/RoleTemplatesTable.tsx  # staff platform RBAC (above)
+src/features/rbac/components/RolesTable.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/RbacWizard.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/StepAssignRole.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/StepPermission.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/StepRole.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/StepUser.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/WizardShared.tsx  # staff platform RBAC (above)
+src/features/rbac/components/wizard/WizardStepperSidebar.tsx  # staff platform RBAC (above)
+src/features/audit/AuditPage.tsx  # staff platform audit; customers' audit trail is a tab in User Management
+
+# Not rendered anywhere (dead code).
+src/features/ai-workloads/AIWorkloadsPage.tsx  # placeholder, no route; training Waswa is in the CMS
+src/features/firmware/FirmwarePage.tsx  # no route
+src/features/protocol/ProtocolPage.tsx  # only referenced by unused app/moduleRoutes.tsx; /protocol renders Geofences
+src/features/sim/components/CreateSimDialog.tsx  # not imported by any page
+src/features/aegis/components/AegisStatusStrip.tsx  # not imported anywhere
+src/features/aegis/components/AegisTopBar.tsx  # not imported anywhere
+src/features/aegis/components/AuditTrailCard.tsx  # not imported anywhere
+src/features/aegis/components/HITLApprovalTable.tsx  # not imported anywhere (staff approvals)
+src/features/aegis/components/PaymentGatewaysCard.tsx  # not imported anywhere
+src/features/aegis/components/TaskManagerTable.tsx  # not imported anywhere
+src/features/aegis/components/TokenEngineCard.tsx  # not imported anywhere
+src/features/aegis/components/VebaGovernanceTable.tsx  # not imported anywhere
+src/features/gatehouse/components/HITLMintApprovalModal.tsx  # not imported anywhere (staff mint approval)
+src/features/gatehouse/components/HITLQueueBlade.tsx  # not imported anywhere (staff queue)
+src/features/noc-bridge/components/Dashboard.tsx  # not rendered by Live Monitoring (staff server health)
+src/features/noc-bridge/components/GatewayHistoryModal.tsx  # only used by the unrendered Dashboard.tsx
+src/features/noc-bridge/components/TaskManagerModal.tsx  # only used by the unrendered Dashboard.tsx
+src/features/veba/components/MarketplaceBrowse.tsx  # not rendered by the VEBA page
+src/features/veba/components/ListingDetailPanel.tsx  # only used by the unused MarketplaceBrowse
+src/features/veba/components/MyAssetCard.tsx  # not rendered by any VEBA tab

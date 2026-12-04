@@ -31,6 +31,8 @@ export interface WaswaChatRequest {
   conversation_uid?: string | null;
   /** The console screen the question came from, e.g. "Live Monitoring" — context only. */
   module?: string;
+  /** Start a new conversation instead of resuming the last one ("New"). */
+  new_conversation?: boolean;
 }
 
 export interface WaswaChatReply {
