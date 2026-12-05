@@ -118,8 +118,17 @@ test("stamps: 24-hour and AM/PM", () => {
   assert.equal(parseStamp("30-10-2026", "15:50:07"), new Date(2026, 9, 30, 15, 50, 7).getTime());
   assert.equal(parseStamp("30-10-2026", "03:50:07PM"), new Date(2026, 9, 30, 15, 50, 7).getTime());
   assert.equal(parseStamp("30-10-2026", "12:05:00AM"), new Date(2026, 9, 30, 0, 5, 0).getTime());
-  assert.equal(parseStamp("2026/10/30", "15:50"), null);
   assert.equal(parseStamp(null, "15:50"), null);
+});
+
+test("stamps: every date format the position store holds", () => {
+  const want = new Date(2026, 9, 30, 15, 50).getTime();
+  for (const d of ["30-10-2026", "2026-10-30", "30/10/2026", "2026/10/30"]) {
+    assert.equal(parseStamp(d, "15:50"), want, d);
+  }
+  // Nonsense is no time, not a wrong one.
+  assert.equal(parseStamp("2026", "15:50"), null);
+  assert.equal(parseStamp("13-13-2026", "15:50"), null);
 });
 
 test("engine time: one per stop asked about, unknown ones null", () => {

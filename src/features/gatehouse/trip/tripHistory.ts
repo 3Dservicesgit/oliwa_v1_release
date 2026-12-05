@@ -41,13 +41,24 @@ export function localStamp(ms: number): string {
 }
 
 /** OLIWA stamps — date "DD-MM-YYYY", time "HH:MM:SS", maybe with AM/PM — as
- *  epoch ms in local time; null when unreadable. */
+ *  epoch ms in local time; null when unreadable.
+ *
+ *  The position store also holds "YYYY-MM-DD", "DD/MM/YYYY" and "YYYY/MM/DD"
+ *  (navas-core-apis endpoints/location_store.py _DATE_FORMATS). Only the first
+ *  was read: "2026-12-04" became day 2026 of month 12 of year 4, so every fix
+ *  fell outside the window and the day showed as empty. Same fix as the
+ *  mobile app (lib/services/trip_service.dart). */
 export function parseStamp(date?: string | null, time?: string | null): number | null {
   if (!date) return null;
-  const dp = date.split("-");
+  const dp = date.trim().split(/[-/]/);
   if (dp.length !== 3) return null;
-  const [day, month, year] = dp.map(Number);
-  if (![day, month, year].every(Number.isFinite)) return null;
+  const [a, month, c] = dp.map(Number);
+  if (![a, month, c].every(Number.isFinite)) return null;
+  // Year first when the first part has four digits.
+  const yearFirst = dp[0].length === 4;
+  const day = yearFirst ? c : a;
+  const year = yearFirst ? a : c;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2000) return null;
   let hour = 0, minute = 0, second = 0;
   if (time) {
     const up = time.toUpperCase();

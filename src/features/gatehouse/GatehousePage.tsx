@@ -22,7 +22,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams }    from "react-router-dom";
 import { getCookie }          from "../../utils/cookies";
-import { getStoredAuthToken } from "../../api/client";
+import { post }               from "../../api/client";
+import { ApiError }           from "../../api/types";
 import { ENDPOINTS }          from "../../api/endpoints";
 import { useAuth }            from "../../auth/AuthContext";
 import { getGeozones }        from "../../api/services/geozones.service";
@@ -30,7 +31,7 @@ import { parseGeozonePoints } from "../../api/types/geozones.types";
 import { generateReport, formatDateForApi } from "../../api/services/reports.service";
 import { useCan }             from "../../auth/guards";
 import {
-  arrows, buildDayTimeline, cumulativeKm, dayLabel, distanceKm, endOfDay, headingAt, hhmm, isTrip,
+  arrows, buildDayTimeline, cumulativeKm, dayLabel, distanceKm, emptyTrip, endOfDay, headingAt, hhmm, isTrip,
   loadEngineTimes, loadRange, MAX_ENGINE_SPANS, MAX_POINTS, maxSpeedKmh, PAGE_SIZE, placeOf, pointsOf, span, SPEED_BANDS, speedRuns,
   startOfDay, stopCount, TripTimeline,
   type ApiReply, type DayTimeline, type NamedZone, type TripData, type TripPoint,
@@ -42,7 +43,6 @@ import {
 import { C, dayTitle, inputDate, parkingDetail } from "./components/historyStyle";
 
 // ─── Config ──────────────────────────────────────────────────────────────────
-const FLEET_API = (import.meta.env.VITE_FLEET_API_URL as string) ?? "https://narvas.3dservices.co.ug";
 const GMAPS_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || "AIzaSyCxsn8cnwrKUpbgO6Pn_Gdk2-T5HkJRmLY";
 
 const DEFAULT_CENTER = { lat: 1.3733, lng: 32.2903 };
@@ -70,16 +70,37 @@ interface Playback {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-async function fleetFetch(method: string, path: string, body?: unknown): Promise<unknown> {
-  const token = getStoredAuthToken();
-  const hdrs: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) hdrs["Authorization"] = `Bearer ${token}`;
-  const res = await fetch(`${FLEET_API}${path}`, {
-    method, headers: hdrs,
-    body: body != null ? JSON.stringify(body) : undefined,
-    credentials: "include",
-  });
-  return res.json();
+
+/** How long one request may take. A replay page is up to 5,000 fixes read
+ *  from the position store; the server's first read after a restart also
+ *  opens that connection (~12 s measured). Without a limit a hung request
+ *  left the day spinning for good. */
+const REQUEST_TIMEOUT_MS = 60_000;
+
+/**
+ * POST through the app's API client, answering with the server's envelope
+ * ({status, message, data}) whatever happened.
+ *
+ * This page used to fetch from its own base, VITE_FLEET_API_URL, while
+ * sign-in and every other page use VITE_API_BASE_URL. When the two differ
+ * (.env had the fleet URL set twice, the production line last) playback
+ * asked production with the local server's token, and nothing loaded. The
+ * replay, engine-time and unit-list routes all live on the same core API as
+ * the rest of the console, so they go through the same client, which also
+ * renews an expired session and retries once.
+ */
+async function fleetFetch(_method: "POST", path: string, body?: unknown): Promise<ApiReply> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return (await post<unknown>(path, body, { signal: ctrl.signal })) as ApiReply;
+  } catch (e) {
+    if (e instanceof ApiError) return { status: "error", message: e.apiMessage ?? e.message };
+    if (ctrl.signal.aborted) return { status: "error", message: "The request timed out." };
+    return { status: "error", message: e instanceof Error ? e.message : "Network error" };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The replay route, as the trip loader calls it. */
@@ -380,6 +401,14 @@ export default function GatehousePage() {
             });
         }
       })
+      .catch((e) => {
+        // Anything unexpected still ends the load with a message to retry
+        // by picking the day again, instead of an empty panel.
+        console.error("[TrackPlayback] day load failed:", e);
+        if (!mine()) return;
+        setTimeline(null);
+        setDayTrip(emptyTrip("Trip history could not be loaded. Pick the day again to retry."));
+      })
       .finally(() => { if (mine()) setDayLoading(false); });
   }, [selImei, day, stopReplay]);
 
@@ -601,6 +630,8 @@ export default function GatehousePage() {
     infoWin.current?.close();
     if (next.segment == null) setSelected(null);
     const tl = new TripTimeline(next.points);
+    // No fix with a readable time: nothing to play, and tl.start would throw.
+    if (!tl.points.length) return;
     followRef.current = true;
     setFollow(true);
     setMoment(tl.start);
@@ -636,10 +667,22 @@ export default function GatehousePage() {
     if (from > to) { setRangeError("The end date and time must be after the start."); return; }
     setRangeLoading(true);
     setRangeError(null);
-    const trip = await loadRange(postReplay, selImei, from, to);
-    setRangeLoading(false);
+    // The button must come back whatever happens, or it spins for good.
+    let trip: TripData;
+    try {
+      trip = await loadRange(postReplay, selImei, from, to);
+    } catch {
+      setRangeError("Trip history could not be loaded. Check your connection and try again.");
+      return;
+    } finally {
+      setRangeLoading(false);
+    }
     if (trip.unavailable) { setRangeError(trip.unavailable); return; }
-    if (trip.points.length < 2) { setRangeError("Nothing recorded in this time range."); return; }
+    // Playback runs on time: it needs two fixes whose time could be read.
+    if (trip.points.filter((p) => p.time != null).length < 2) {
+      setRangeError("Nothing recorded in this time range.");
+      return;
+    }
     const sameDay = fromDate === toDate;
     play({
       title: sameDay ? `${dayLabel(from)} · ${fromTime}–${toTime}` : `${dayLabel(from)} ${fromTime} → ${dayLabel(to)} ${toTime}`,
