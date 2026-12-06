@@ -39,6 +39,9 @@ export function MyBookings() {
   const [requests, setRequests] = useState<BookingRequest[]>([]);
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState<string | null>(null);
+  // A failed Cancel: shown above the list, which stays. It used to replace
+  // the whole tab with "Could not load bookings".
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pendingUid, setPendingUid] = useState<string | null>(null);
   const { confirm, dialogProps } = useConfirmDialog();
 
@@ -70,11 +73,12 @@ export function MyBookings() {
     const ok = await confirm({ title: "Cancel booking?", message: "This will withdraw your booking request. This action cannot be undone.", confirmLabel: "Cancel Booking", variant: "danger" });
     if (!ok) return;
     setPendingUid(uid);
+    setActionError(null);
     try {
       await cancelMut.mutate(uid);
       await fetchRequests();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Cancel failed.");
+      setActionError(err instanceof Error ? err.message : "The request could not be cancelled.");
     } finally {
       setPendingUid(null);
     }
@@ -83,7 +87,7 @@ export function MyBookings() {
   if (loading) {
     return (
       <div className="bg-white border border-[#E9EDEF] rounded-xl p-8 flex items-center justify-center gap-3">
-        <div className="w-5 h-5 border-[3px] border-[#128C7E] border-t-transparent rounded-full animate-spin" />
+        <div className="w-5 h-5 border-[3px] border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
         <span className="text-[12px] text-[#667781]">Loading your bookings...</span>
       </div>
     );
@@ -91,8 +95,15 @@ export function MyBookings() {
 
   if (error) {
     return (
-      <div className="bg-white border border-[#FFD6D6] rounded-xl p-6 text-[12px] text-[#B00020]">
-        Could not load bookings: {error}
+      <div className="bg-white border border-[#FFD6D6] rounded-xl p-6 text-[12px] text-[#B00020] flex items-center justify-between gap-3">
+        <span>Could not load bookings: {error}</span>
+        <button
+          type="button"
+          onClick={fetchRequests}
+          className="shrink-0 px-3 py-1.5 text-[11px] font-extrabold rounded-md border border-[#FFD6D6] bg-white text-[#B00020] hover:bg-[#FEF2F2] cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -102,7 +113,7 @@ export function MyBookings() {
       <div className="bg-white border border-[#E9EDEF] rounded-xl p-8 text-center">
         <div className="text-[16px] font-extrabold text-[#111B21] mb-1">No bookings yet</div>
         <p className="text-[12px] text-[#667781]">
-          Browse the Marketplace tab and click "Request booking" on any listing to get started.
+          Open the Browse tab and click "Request booking" on any listing to get started.
         </p>
       </div>
     );
@@ -110,6 +121,19 @@ export function MyBookings() {
 
   return (
     <div className="bg-white border border-[#E9EDEF] rounded-xl overflow-hidden">
+      {actionError && (
+        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 py-2.5 text-[12px] text-[#B91C1C] flex items-center justify-between gap-3">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss"
+            className="shrink-0 border-0 bg-transparent text-[#B91C1C] font-black cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       <div className="px-4 py-3 border-b border-[#E9EDEF] flex items-center justify-between">
         <div>
           <h2 className="font-extrabold text-[13px] text-[#111B21]">My Bookings</h2>

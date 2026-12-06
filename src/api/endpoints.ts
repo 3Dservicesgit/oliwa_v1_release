@@ -101,6 +101,9 @@ export const ENDPOINTS = {
     CREATE:   "/tokens/create",
     BY_ID:    "/tokens",               // append /{token_id}
     BUY:      "/payments/tokens/buy",
+    /** Request an invoice for a package Mobile Money can't pay (not UGX/KES).
+     *  POST {data:{token_id, quantity}} → recorded "open"; staff issue it. */
+    INVOICE_REQUESTS: "/payments/invoice-requests",
     TRANSFER: "/tokens/transfer",
     BALANCE:  "/tokens",               // append /{client_uid}/balance
     BUDGET_OFFER: "/tokens/budget-offer", // POST {data:{currency, amount}}
@@ -244,6 +247,9 @@ export const ENDPOINTS = {
     TRIPS_HISTORY:  "/data-stream/trips/history",
     /** Trip replay (positions only): POST /data-stream/trips/history/replay */
     TRIPS_REPLAY:   "/data-stream/trips/history/replay",
+    /** Engine-on time at stops: POST /data-stream/trips/engine-time
+     *  {data:{device_imei, spans:[{from,to}]}} (waswa-ai; 404 until deployed) */
+    TRIPS_ENGINE_TIME: "/data-stream/trips/engine-time",
     /** Reverse geocode: POST /data-stream/location/geocoding */
     GEOCODE:        "/data-stream/location/geocoding",
   },

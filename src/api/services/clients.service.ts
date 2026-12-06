@@ -139,6 +139,37 @@ export function getClientBalance(
   return get<ClientTokenBalance>(`${ENDPOINTS.TOKENS.BALANCE}/${clientUid}/balance`, opts);
 }
 
+/** An invoice request as the server recorded it. "open" until 3D Services
+ *  staff issue the invoice ("invoiced") or cancel it — nothing is sent at
+ *  the moment of the request. */
+export interface InvoiceRequest {
+  request_uid: string;
+  reference: string;
+  token_id: string;
+  token_name: string | null;
+  quantity: number;
+  unit_price: string;
+  currency: string;
+  total: string;
+  contact_email: string | null;
+  status: "open" | "invoiced" | "cancelled";
+  created_at: string;
+}
+
+/** Request an invoice for a package priced in a currency Mobile Money can't
+ *  take. The server prices it and records it for the caller's own company. */
+export function requestInvoice(
+  tokenId: string,
+  quantity: number,
+  opts?: RequestOptions,
+): Promise<ApiResponse<InvoiceRequest>> {
+  return post<InvoiceRequest>(
+    ENDPOINTS.TOKENS.INVOICE_REQUESTS,
+    { data: { token_id: tokenId, quantity } },
+    opts,
+  );
+}
+
 /** Buy tokens via Mobile Money. */
 export function buyTokens(
   payload: BuyTokensRequest,

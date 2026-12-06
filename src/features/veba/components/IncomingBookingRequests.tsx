@@ -41,6 +41,9 @@ export function IncomingBookingRequests() {
   const [requests, setRequests] = useState<BookingRequest[]>([]);
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState<string | null>(null);
+  // A failed Approve / Reject / Fulfill: shown above the list, which stays.
+  // It used to replace the whole tab with "Could not load booking requests".
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pendingUid, setPendingUid] = useState<string | null>(null);
   const { confirm, dialogProps } = useConfirmDialog();
 
@@ -82,11 +85,12 @@ export function IncomingBookingRequests() {
       if (!ok) return;
     }
     setPendingUid(uid);
+    setActionError(null);
     try {
       await mutation.mutate(uid);
       await fetchRequests();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed.");
+      setActionError(err instanceof Error ? err.message : "The change could not be saved.");
     } finally {
       setPendingUid(null);
     }
@@ -95,7 +99,7 @@ export function IncomingBookingRequests() {
   if (loading) {
     return (
       <div className="bg-white border border-[#E9EDEF] rounded-xl p-8 flex items-center justify-center gap-3">
-        <div className="w-5 h-5 border-[3px] border-[#128C7E] border-t-transparent rounded-full animate-spin" />
+        <div className="w-5 h-5 border-[3px] border-[var(--brand)] border-t-transparent rounded-full animate-spin" />
         <span className="text-[12px] text-[#667781]">Loading incoming booking requests...</span>
       </div>
     );
@@ -103,8 +107,15 @@ export function IncomingBookingRequests() {
 
   if (error) {
     return (
-      <div className="bg-white border border-[#FFD6D6] rounded-xl p-6 text-[12px] text-[#B00020]">
-        Could not load booking requests: {error}
+      <div className="bg-white border border-[#FFD6D6] rounded-xl p-6 text-[12px] text-[#B00020] flex items-center justify-between gap-3">
+        <span>Could not load booking requests: {error}</span>
+        <button
+          type="button"
+          onClick={fetchRequests}
+          className="shrink-0 px-3 py-1.5 text-[11px] font-extrabold rounded-md border border-[#FFD6D6] bg-white text-[#B00020] hover:bg-[#FEF2F2] cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -120,6 +131,19 @@ export function IncomingBookingRequests() {
 
   return (
     <div className="bg-white border border-[#E9EDEF] rounded-xl overflow-hidden">
+      {actionError && (
+        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 py-2.5 text-[12px] text-[#B91C1C] flex items-center justify-between gap-3">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss"
+            className="shrink-0 border-0 bg-transparent text-[#B91C1C] font-black cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       <div className="px-4 py-3 border-b border-[#E9EDEF] flex items-center justify-between">
         <div>
           <h2 className="font-extrabold text-[13px] text-[#111B21]">Booking Requests</h2>
@@ -187,7 +211,7 @@ export function IncomingBookingRequests() {
                             permission="can_approve_booking_request"
                             onClick={() => run(approveMut, r.request_uid)}
                             disabled={isPending}
-                            className="px-2 py-1 text-[11px] font-extrabold rounded-md bg-[#128C7E] text-white hover:bg-[#0D7466] border-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="px-2 py-1 text-[11px] font-extrabold rounded-md bg-[var(--brand)] text-white hover:bg-[var(--brand-dark)] border-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {isPending ? "..." : "Approve"}
                           </GuardedButton>

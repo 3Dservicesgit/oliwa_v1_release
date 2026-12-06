@@ -89,13 +89,22 @@ export function deleteEvent(
 
 // ── Device ↔ Event attachment ──────────────────────────────────────────────
 
+/** What the server did with each vehicle asked for. It answers success when at
+ *  least one was attached or already had the rule, even if others were not
+ *  registered (`not_found`) — so callers must look at `not_found`. */
+export interface AttachOutcome {
+  attached: string[];
+  already_attached: string[];
+  not_found: string[];
+}
+
 /** Attach a list of devices (by IMEI) to an event rule. */
 export function attachDevicesToEvent(
   eventUid: string,
   deviceImeis: string[],
   opts?: RequestOptions,
-): Promise<ApiResponse<string>> {
-  return post<string>(
+): Promise<ApiResponse<AttachOutcome>> {
+  return post<AttachOutcome>(
     `${ENDPOINTS.DEVICE_EVENTS.ATTACH}/${eventUid}/attach`,
     { data: { device_list: deviceImeis } },
     opts,
